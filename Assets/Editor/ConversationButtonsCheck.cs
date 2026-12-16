@@ -188,6 +188,35 @@ public static class ConversationButtonsCheck
         if (closing.GetComponent<UnityEngine.UI.Image>() == null || !closing.GetComponent<UnityEngine.UI.Image>().raycastTarget)
             return "closing panel does not block rays";
 
+        // Exit: the panel's only button, at the bottom under the text, with
+        // ISDK ray input on the panel's own canvas.
+        Button[] closingButtons = closing.GetComponentsInChildren<Button>(true);
+        if (closingButtons.Length != 1) return $"closing panel has {closingButtons.Length} buttons, expected only Exit";
+        string exitFail = CheckButton(closingButtons[0], "Exit", true);
+        if (exitFail != null) return exitFail;
+        if (closingButtons[0].GetComponentInChildren<TMP_Text>(true).text != SessionTimerUI.EXIT_LABEL) return "Exit button label is wrong";
+        var closingRect = (RectTransform)closing.transform;
+        var exitCorners = new Vector3[4];
+        ((RectTransform)closingButtons[0].transform).GetWorldCorners(exitCorners);
+        var textCorners = new Vector3[4];
+        ((RectTransform)closingText.transform).GetWorldCorners(textCorners);
+        float exitTop = closingRect.InverseTransformPoint(exitCorners[1]).y;
+        float exitBottom = closingRect.InverseTransformPoint(exitCorners[0]).y;
+        float textBottom = closingRect.InverseTransformPoint(textCorners[0]).y;
+        if (exitBottom < -closingRect.rect.height * 0.5f || exitTop > textBottom) return "Exit is not below the closing text inside the panel";
+        if (closing.GetComponent<GraphicRaycaster>() == null) return "closing panel has no GraphicRaycaster";
+        var closingPointable = closing.GetComponent<Oculus.Interaction.PointableCanvas>();
+        var closingRay = closing.GetComponent<Oculus.Interaction.RayInteractable>();
+        if (closingPointable == null || closingPointable.Canvas != closing.GetComponent<Canvas>()) return "closing panel has no PointableCanvas for itself";
+        if (closingRay == null || closingRay.Surface == null) return "closing panel has no RayInteractable surface";
+        if (!ReferenceEquals(closingRay.PointableElement, closingPointable)) return "closing panel RayInteractable is not linked to its PointableCanvas";
+
+        // Countdown legibility: the larger, brighter text still fits its canvas.
+        if (label.fontSize < SessionTimerUI.COUNTDOWN_FONT_SIZE || label.color.a < 0.8f) return $"countdown is {label.fontSize} pt at {label.color.a:P0} alpha";
+        label.ForceMeshUpdate();
+        if (label.preferredWidth > SessionTimerUI.COUNTDOWN_SIZE.x || label.preferredHeight > SessionTimerUI.COUNTDOWN_SIZE.y)
+            return $"countdown text {label.preferredWidth:F0}x{label.preferredHeight:F0} does not fit its {SessionTimerUI.COUNTDOWN_SIZE.x}x{SessionTimerUI.COUNTDOWN_SIZE.y} canvas";
+
         Transform head = BackToHubButton.FindHead();
         Transform root = countdown.transform;
         Vector3 offset = root.position - head.position;
@@ -256,7 +285,8 @@ public static class ConversationButtonsCheck
 
         Debug.Log($"[ButtonsCheck]   {sceneName}: session {controller.SessionSeconds:F0} s, countdown {offset.magnitude:F2} m, " +
                   $"{yaw:F0} deg right, {down:F0} deg down, {separation:F0} deg from Back to Hub, {string.Join(", ", notes)}; " +
-                  $"closing panel {closingOffset.magnitude:F2} m ahead, {closingYaw:F0} deg off");
+                  $"closing panel {closingOffset.magnitude:F2} m ahead, {closingYaw:F0} deg off, Exit at the bottom with ray input; " +
+                  $"countdown {label.fontSize:F0} pt, {label.preferredWidth:F0}x{label.preferredHeight:F0} in {SessionTimerUI.COUNTDOWN_SIZE.x}x{SessionTimerUI.COUNTDOWN_SIZE.y}");
         return null;
     }
 
