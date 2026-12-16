@@ -21,3 +21,4 @@ MonoBehaviour:
   available: 0
   networkErrorClip: {fileID: 8300000, guid: e1491bf6c6e04b1988f135412a5c09d0, type: 3}
   didntCatchClip: {fileID: 8300000, guid: 87aa08731b0e4ecb9a1cf5f3a18230e2, type: 3}
+  goodbyeClip: {fileID: 8300000, guid: 863ba26b6f6e4d5e83115fffa714eb7f, type: 3}

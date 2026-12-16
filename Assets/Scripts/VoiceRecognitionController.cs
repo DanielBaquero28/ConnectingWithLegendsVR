@@ -19,7 +19,12 @@ public class VoiceRecognitionController : MonoBehaviour
     private bool buttonsLocked = false;
 
     // Spec 12 Part Q: set once on Back to Hub; Record does nothing after it.
+    // Session timer: also set when the 15 minutes run out (same event), and
+    // from then on SetButtonsInteractable(true) is refused too.
     private bool exiting = false;
+
+    // Session timer: read when the clock runs out, for the log's state code.
+    public bool IsRecording => recording;
 
     // Spec 12 Part P: false while Android's microphone permission is denied.
     // Re-read at Start and whenever the app regains focus (the student may have
@@ -367,6 +372,10 @@ public class VoiceRecognitionController : MonoBehaviour
 
     public void SetButtonsInteractable(bool state)
     {
+        // Session timer / Back to Hub: nothing re-enables input after the
+        // exit, not even the intro routine finishing after it was cut short.
+        if (exiting) state = false;
+
         // Track the lock so the idle input-mode rule below can't re-enable
         // Record/Submit while recording or processing.
         buttonsLocked = !state;

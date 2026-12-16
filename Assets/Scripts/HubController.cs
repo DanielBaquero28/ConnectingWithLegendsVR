@@ -69,6 +69,41 @@ public class HubController : MonoBehaviour
 
         // Spec 12 Part Q: once per app launch, over the cards just built.
         HubWelcomePanel.ShowOncePerLaunch(cardTemplate.GetComponentInParent<Canvas>(true));
+
+        // Session timer: the clock is headset-wide, so back in the hub it is
+        // still counting (shown) or already over (closed again, no character
+        // to say goodbye here). A closed session blocks the cards for good.
+        if (SessionClock.Closed) CloseSession();
+        else if (SessionClock.Started) SessionTimerUI.ShowCountdown(null);
+    }
+
+    private void Update()
+    {
+        if (sessionClosed || !SessionClock.Expired) return;
+        Debug.Log($"{SessionClock.LOG} expired elapsed={SessionClock.Elapsed:F1} state=6");
+        CloseSession();
+    }
+
+    // Session timer: no goodbye in the hub (no character present); the
+    // closing panel goes up and the cards stop taking input.
+    private bool sessionClosed = false;
+
+    private void CloseSession()
+    {
+        sessionClosed = true;
+        loadingScene = true; // the one-shot latch doubles as "no more selections"
+        Canvas hubCanvas = cardTemplate != null ? cardTemplate.GetComponentInParent<Canvas>(true) : null;
+        if (hubCanvas != null)
+        {
+            Canvas root = hubCanvas.rootCanvas != null ? hubCanvas.rootCanvas : hubCanvas;
+            CanvasGroup group = root.GetComponent<CanvasGroup>();
+            if (group == null) group = root.gameObject.AddComponent<CanvasGroup>();
+            group.interactable = false;
+            group.blocksRaycasts = false;
+        }
+        if (SessionTimerUI.ShowClosingPanel(null) == null)
+            Debug.LogError("[Hub] Closing panel could not be built: " + (SessionTimerUI.CannotBuildReason(null) ?? "unknown"));
+        SessionClock.MarkClosed();
     }
 
     // Priority: definition's portrait field (manual override) > atlas sprite
@@ -105,6 +140,7 @@ public class HubController : MonoBehaviour
     private void OnCharacterSelected(CharacterDefinition character)
     {
         if (loadingScene) return;
+        if (SessionClock.Closed || SessionClock.Expired) return; // session timer: over until the app restarts
         if (character == null || !character.available) return;
 
         if (string.IsNullOrEmpty(character.sceneName))

@@ -46,6 +46,16 @@ Traditional history education often relies on passive learning through textbooks
 - **C#** – Core programming language for game logic.
 - **Google Cloud Platform (GCP) & Azure AI Speech (Speech-to-Text & Text-to-Speech APIs)** – Enabling voice interactions.
 
+## ⏱️ Session timer
+
+Every headset session is limited to **15 minutes of conversation**. The clock starts when the first character finishes introducing themself and counts down in a small `mm:ss` label to the lower right of the student's view (amber for the last minute). At 00:00 the character stops whatever they are doing, says goodbye, and a closing panel asks the student to take off the headset and continue with pen and paper. No further questions are accepted.
+
+- The timer covers the **whole headset session**, not one character: going Back to Hub and picking another character does not restart it, and it keeps running while the headset is off. **It only resets when the app restarts.** Teachers should close and reopen History Speaks between students.
+- The goodbye and the closing panel need no network: they work with Wi-Fi off.
+- Logcat: `adb logcat -s Unity | grep "\[SessionTimer\]"` shows `start`, `expired`, `goodbye start/end` and `closed`, numbers only.
+
+**Debug duration (Editor and Development Builds only).** On each character scene's `AIResponseControllerV2`, the *Session timer* section has `Session Seconds` (900) plus `Use Debug Duration` and `Debug Session Seconds` (60). Tick `Use Debug Duration` to test the end sequence in a minute. Release builds ignore the debug fields entirely (compiled out), so a short timer cannot ship; the Editor check (`HistorySpeaks > Check Conversation Buttons`) also fails if a saved scene has it ticked or a different `Session Seconds` from the others.
+
 ## 📌 Future Enhancements (Beyond MVP Scope)
 
 🔹 **Expanding Historical Figure Library** – Adding more characters and customizable knowledge bases.\

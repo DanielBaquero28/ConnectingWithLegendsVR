@@ -73,6 +73,7 @@ public static class ConversationButtonsCheck
     {
         var failures = new List<string>();
         checkedScenes = 0;
+        firstSessionSeconds = null;
 
         var registry = AssetDatabase.LoadAssetAtPath<CharacterRegistry>(REGISTRY_PATH);
         if (registry == null)
@@ -139,19 +140,124 @@ public static class ConversationButtonsCheck
 
         Button report = ReportAnswerButton.Build(responseText, null);
         Button back = BackToHubButton.Build(responseText, null);
+        SessionTimerUI countdown = SessionTimerUI.ShowCountdown(responseText);
+        GameObject closing = SessionTimerUI.ShowClosingPanel(responseText);
         try
         {
             return CheckButton(report, "Report", false)
                 ?? (report.transform.parent != responseText.transform.parent
                     ? "Report button is not under the response panel" : null)
                 ?? CheckButton(back, "Back to Hub", true)
-                ?? CheckBackToHubCanvas(back, responseText, scene.name);
+                ?? CheckBackToHubCanvas(back, responseText, scene.name)
+                ?? CheckSessionTimer(controllers[0], countdown, closing, back, responseText, scene.name);
         }
         finally
         {
             if (report != null) Object.DestroyImmediate(report.gameObject);
             if (back != null) Object.DestroyImmediate(back.GetComponentInParent<Canvas>(true).gameObject);
+            if (countdown != null) Object.DestroyImmediate(countdown.gameObject);
+            if (closing != null) Object.DestroyImmediate(closing);
         }
+    }
+
+    // Session timer: the Inspector duration is the same in every scene with
+    // the debug override off; the countdown builds, is peripheral (to the
+    // right, below eye level), and is clear of Back to Hub, the board, the
+    // response panel, Record, Submit and the prompt field from the head's
+    // spawn pose and when facing the prompt canvas; the closing panel builds
+    // straight ahead, within reach, facing the head.
+    private static float? firstSessionSeconds;
+
+    private static string CheckSessionTimer(AIResponseControllerV2 controller, SessionTimerUI countdown,
+        GameObject closing, Button back, TMP_Text responseText, string sceneName)
+    {
+        if (controller.UseDebugDuration) return "Use Debug Duration is ticked in the saved scene";
+        if (controller.SessionSeconds < 60f) return $"Session Seconds is {controller.SessionSeconds}";
+        if (firstSessionSeconds == null) firstSessionSeconds = controller.SessionSeconds;
+        else if (!Mathf.Approximately(firstSessionSeconds.Value, controller.SessionSeconds))
+            return $"Session Seconds is {controller.SessionSeconds}, other scenes have {firstSessionSeconds.Value}";
+
+        if (countdown == null) return "session countdown was not built";
+        if (closing == null) return "closing panel was not built";
+        TMP_Text label = countdown.GetComponentInChildren<TMP_Text>(true);
+        if (label == null || label.font == null) return "countdown label has no font";
+        if (label.text != SessionClock.Format(0f)) return $"countdown reads '{label.text}' with the clock not started";
+        TMP_Text closingText = closing.GetComponentInChildren<TMP_Text>(true);
+        if (closingText == null || closingText.font == null || closingText.text != SessionTimerUI.CLOSING_TEXT)
+            return "closing panel text is missing";
+        if (closing.GetComponent<UnityEngine.UI.Image>() == null || !closing.GetComponent<UnityEngine.UI.Image>().raycastTarget)
+            return "closing panel does not block rays";
+
+        Transform head = BackToHubButton.FindHead();
+        Transform root = countdown.transform;
+        Vector3 offset = root.position - head.position;
+        Vector3 flatForward = Vector3.ProjectOnPlane(head.forward, Vector3.up);
+        float yaw = Vector3.SignedAngle(flatForward, Vector3.ProjectOnPlane(offset, Vector3.up), Vector3.up);
+        float down = Vector3.Angle(Vector3.ProjectOnPlane(offset, Vector3.up), offset);
+        if (offset.magnitude < 0.5f || offset.magnitude > 1.2f) return $"countdown is {offset.magnitude:F2} m from the head";
+        if (yaw < 20f || yaw > 45f) return $"countdown is {yaw:F0} degrees off the facing direction (expected to the right)";
+        if (offset.y >= 0f || down > 35f) return $"countdown is not below eye level ({down:F0} degrees down)";
+        if (Vector3.Angle(root.forward, offset) > 5f) return "countdown canvas does not face the head";
+
+        // Never on the same side as Back to Hub.
+        Vector3 backOffset = back.GetComponentInParent<Canvas>(true).transform.position - head.position;
+        float separation = Vector3.Angle(Vector3.ProjectOnPlane(backOffset, Vector3.up), Vector3.ProjectOnPlane(offset, Vector3.up));
+        if (separation < 40f) return $"countdown is only {separation:F0} degrees from Back to Hub";
+
+        float margin = 0.5f * SessionTimerUI.COUNTDOWN_SIZE.x * SessionTimerUI.CANVAS_SCALE;
+        var targets = new List<(string what, RectTransform rect)>();
+        Button board = Object.FindObjectsOfType<Button>(true).FirstOrDefault(b =>
+            Enumerable.Range(0, b.onClick.GetPersistentEventCount())
+                .Any(i => b.onClick.GetPersistentMethodName(i) == "PlayIntro"));
+        if (board != null) targets.Add(("the board", (RectTransform)board.GetComponentsInParent<Canvas>(true).Last().transform));
+        targets.Add(("the response panel", (RectTransform)responseText.transform.parent));
+        VoiceRecognitionController voice = Object.FindObjectsOfType<VoiceRecognitionController>(true).FirstOrDefault();
+        if (voice != null && voice.RecordButton != null) targets.Add(("Record", (RectTransform)voice.RecordButton.transform));
+        if (voice != null && voice.SubmitButton != null) targets.Add(("Submit", (RectTransform)voice.SubmitButton.transform));
+        if (controller.PromptField != null) targets.Add(("the prompt field", (RectTransform)controller.PromptField.transform));
+
+        // From the spawn pose, then from a stand-in head facing the prompt
+        // canvas (the conversation pose), as for Back to Hub.
+        Canvas promptCanvas = responseText.GetComponentsInParent<Canvas>(true).Last();
+        TagAlong follow = root.GetComponent<TagAlong>();
+        GameObject standIn = new GameObject("~CheckHead");
+        var notes = new List<string>();
+        try
+        {
+            standIn.transform.position = head.position;
+            standIn.transform.rotation = head.rotation;
+            foreach (Vector3? lookAt in new Vector3?[] { null, promptCanvas.transform.position })
+            {
+                if (lookAt != null)
+                    standIn.transform.rotation = Quaternion.LookRotation(lookAt.Value - head.position, Vector3.up);
+                follow.Head = standIn.transform;
+                follow.Snap();
+                foreach (var (what, rect) in targets)
+                {
+                    string note = Overlap(standIn.transform, root, rect, what, margin, out string fail);
+                    if (fail != null) return "countdown: " + fail;
+                    if (lookAt != null) notes.Add(note);
+                }
+            }
+        }
+        finally
+        {
+            follow.Head = head;
+            follow.Snap();
+            Object.DestroyImmediate(standIn);
+        }
+
+        Transform closingRoot = closing.transform;
+        Vector3 closingOffset = closingRoot.position - head.position;
+        float closingYaw = Vector3.Angle(flatForward, Vector3.ProjectOnPlane(closingOffset, Vector3.up));
+        if (closingOffset.magnitude < 0.6f || closingOffset.magnitude > 1.2f) return $"closing panel is {closingOffset.magnitude:F2} m from the head";
+        if (closingYaw > 10f) return $"closing panel is {closingYaw:F0} degrees off the facing direction";
+        if (Vector3.Angle(closingRoot.forward, closingOffset) > 5f) return "closing panel does not face the head";
+
+        Debug.Log($"[ButtonsCheck]   {sceneName}: session {controller.SessionSeconds:F0} s, countdown {offset.magnitude:F2} m, " +
+                  $"{yaw:F0} deg right, {down:F0} deg down, {separation:F0} deg from Back to Hub, {string.Join(", ", notes)}; " +
+                  $"closing panel {closingOffset.magnitude:F2} m ahead, {closingYaw:F0} deg off");
+        return null;
     }
 
     // The crisis message fits at the full font size; auto-size covers longer text.
@@ -290,6 +396,13 @@ public static class ConversationButtonsCheck
     // note for the log; `fail` is set on failure.
     private static string Overlap(Transform head, Transform back, RectTransform target, string what, out string fail)
     {
+        return Overlap(head, back, target, what, 0.5f * BackToHubButton.CANVAS_SIZE.x * BackToHubButton.CANVAS_SCALE, out fail);
+    }
+
+    // `halfWidth` is half the following canvas' width in metres (the margin).
+    private static string Overlap(Transform head, Transform back, RectTransform target, string what,
+        float halfWidth, out string fail)
+    {
         fail = null;
         Vector3 offset = back.position - head.position;
         Plane plane = new Plane(target.forward, target.position);
@@ -303,8 +416,7 @@ public static class ConversationButtonsCheck
 
         Vector2 local = target.InverseTransformPoint(sight.GetPoint(hit));
         // Margin: half the Back to Hub canvas width, projected, in target units.
-        float margin = 0.5f * BackToHubButton.CANVAS_SIZE.x * BackToHubButton.CANVAS_SCALE * hit
-                       / offset.magnitude / target.lossyScale.x;
+        float margin = halfWidth * hit / offset.magnitude / target.lossyScale.x;
         Rect r = target.rect;
         Rect grown = new Rect(r.xMin - margin, r.yMin - margin, r.width + 2f * margin, r.height + 2f * margin);
         if (grown.Contains(local))
