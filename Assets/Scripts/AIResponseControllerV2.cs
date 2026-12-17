@@ -214,11 +214,14 @@ public class AIResponseControllerV2 : MonoBehaviour
         ShowCountdown();
     }
 
+    // The pill hangs off the response panel (ResponseText's parent), so it
+    // follows the panel in every layout and never covers the text.
     private void ShowCountdown()
     {
-        if (SessionTimerUI.ShowCountdown(ResponseText) == null)
+        RectTransform panel = ResponseText != null ? ResponseText.transform.parent as RectTransform : null;
+        if (SessionTimerUI.ShowCountdownAbovePanel(panel, ResponseText) == null)
             Debug.LogError("[AI] Session countdown could not be built: " +
-                           (SessionTimerUI.CannotBuildReason(ResponseText) ?? "unknown"));
+                           (SessionTimerUI.CannotBuildReason(panel, ResponseText) ?? "unknown"));
     }
 
     private void Update()
@@ -276,7 +279,7 @@ public class AIResponseControllerV2 : MonoBehaviour
 
         if (SessionTimerUI.ShowClosingPanel(ResponseText) == null)
             Debug.LogError("[AI] Closing panel could not be built: " +
-                           (SessionTimerUI.CannotBuildReason(ResponseText) ?? "unknown"));
+                           (SessionTimerUI.CannotBuildClosingReason(ResponseText) ?? "unknown"));
         SessionClock.MarkClosed();
     }
 

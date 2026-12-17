@@ -1,28 +1,38 @@
+using System.Linq;
+using Nobi.UiRoundedCorners;
 using Oculus.Interaction;
 using Oculus.Interaction.Surfaces;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-// Session timer — the countdown label and the closing panel. Both are built
-// in code on their own small world-space canvases placed by TagAlong, the
-// same way Back to Hub is (Spec 12 Part S), so every scene gets them with no
-// Inspector wiring: the five character scenes and the hub.
+// Session timer — the countdown pill and the closing panel. Both are built in
+// code, so every scene gets them with no Inspector wiring: the five character
+// scenes and the hub.
 //
-// ----- Countdown -----
-// "mm:ss", 0.9 m from the head, 35 degrees RIGHT and 22 degrees down: the
-// mirror image of Back to Hub (35 degrees left), so the two never meet and
-// the countdown stays peripheral, next to whatever the student is facing.
-// 85% white, 20 pt; amber for the last minute (no blinking, no sound). Reads
-// the clock every frame while it is up.
+// ----- Countdown pill -----
+// A rounded pill in the conversation UI's own style: the response panel's
+// dark #262626 (slightly more translucent here), the rounded-corner material
+// MLK's canvas uses (ImageWithRoundedCorners, com.nobi.roundedcorners), a
+// small white clock icon on the left and "mm:ss" on the right. In a character
+// scene it is a CHILD of the response panel, hung off the panel's top-right
+// corner just above its top edge like a tab, so it moves with the panel, works
+// in both layouts (MLK's side by side and the old one) from the panel's real
+// bounds, and never covers the response text. In the hub it sits in the
+// top-right corner of the card canvas. Last minute: the pill turns amber with
+// dark text (no blinking, no sound). Reads the clock every frame while it is up.
+//
+// The clock icon is a generated PNG, Assets/UI/Generated/Resources/
+// UIClockIcon.png (white, antialiased), loaded through Resources so a
+// code-built pill can reach it on the Quest.
 //
 // ----- Closing panel -----
-// Straight ahead, 0.9 m away, slightly below eye level, and it follows the
-// head continuously so it cannot be looked away from. Its only control is
-// Exit at the bottom, which quits the app (teachers press it between
-// students); it takes ISDK ray input exactly like Back to Hub, so hands and
-// controllers both work. The backdrop swallows other ray hits, and the caller
-// also disables the scene's own UI (see AIResponseControllerV2.
+// Straight ahead, 0.9 m away, slightly below eye level, on a TagAlong canvas
+// that follows the head continuously so it cannot be looked away from. Its
+// only control is Exit at the bottom, which quits the app (teachers press it
+// between students); it takes ISDK ray input exactly like Back to Hub, so
+// hands and controllers both work. The backdrop swallows other ray hits, and
+// the caller also disables the scene's own UI (see AIResponseControllerV2.
 // BlockConversationInput / HubController) so nothing behind it can be pressed.
 public class SessionTimerUI : MonoBehaviour
 {
@@ -30,35 +40,60 @@ public class SessionTimerUI : MonoBehaviour
         "Your session is over — thank you for talking with history today. " +
         "Please take off the headset and continue with pen and paper.";
 
-    // Last minute: amber at full opacity.
+    // Last minute: amber pill, dark text.
     public const float EMPHASIS_SECONDS = 60f;
-    private static readonly Color NORMAL = new Color(1f, 1f, 1f, 0.85f);
-    public const float COUNTDOWN_FONT_SIZE = 20f;
-    private static readonly Color EMPHASIS = new Color(1f, 0.72f, 0.2f, 1f);
+    public static readonly Color PILL_BG = new Color(0.14901961f, 0.14901961f, 0.14901961f, 0.90f); // #262626, panel is 0.96
+    public static readonly Color PILL_AMBER = new Color(0.902f, 0.627f, 0.188f, 0.95f);              // #E6A030
+    public static readonly Color TEXT_NORMAL = new Color(1f, 1f, 1f, 0.95f);
+    public static readonly Color TEXT_AMBER = new Color(0.102f, 0.102f, 0.102f, 1f);                 // #1A1A1A
 
-    // Canvas units -> metres, as Back to Hub. The 110x36 countdown canvas is
-    // 0.165 m x 0.054 m; the 300x180 closing panel is 0.6 m x 0.36 m (about
-    // 37 degrees wide at 0.9 m), text above, Exit below.
-    public const float CANVAS_SCALE = BackToHubButton.CANVAS_SCALE;
-    public static readonly Vector2 COUNTDOWN_SIZE = new Vector2(110f, 36f);
+    // Pill geometry, canvas units. 100x30 with the radius at half the height
+    // (a true pill), 4 units above the panel's top edge, right edges flush.
+    public static readonly Vector2 PILL_SIZE = new Vector2(100f, 30f);
+    public const float PILL_GAP = 4f;
+    public const float HUB_INSET = 12f;
+    public const float PILL_FONT_SIZE = 16f;
+    public const float ICON_SIZE = 16f;
+    private const float ICON_LEFT = 9f;
+    private const float TEXT_RIGHT = 10f;
+    private const float ICON_TEXT_GAP = 4f;
+    public const string ICON_RESOURCE = "UIClockIcon";
+
+    // Closing panel: canvas units -> metres as Back to Hub. 300x180 at 0.002
+    // is 0.6 m x 0.36 m (about 37 degrees wide at 0.9 m), text above, Exit below.
     public const float CLOSING_SCALE = 0.002f;
     public static readonly Vector2 CLOSING_SIZE = new Vector2(300f, 180f);
+    public const float CLOSING_DISTANCE = 0.9f;
     public const string EXIT_LABEL = "Exit";
     private const float EXIT_BOTTOM_MARGIN = 14f; // panel bottom edge -> button bottom edge
-
-    public const float COUNTDOWN_YAW = 35f;   // Back to Hub is -35
-    public const float COUNTDOWN_PITCH = 22f;
-    public const float CLOSING_DISTANCE = 0.9f;
-
     private static readonly Color PANEL = new Color(0.16f, 0.16f, 0.18f, 0.97f); // #2A2A2E, the card tint
 
+    private Image background;
+    private Image icon;
     private TMP_Text label;
     private bool emphasised;
+    private bool styled;
 
     public static SessionTimerUI Current { get; private set; }
 
-    // Why the countdown cannot be built, or null when it can.
-    public static string CannotBuildReason(TMP_Text fontSource)
+    public static Sprite ClockIcon
+    {
+        get { return Resources.Load<Sprite>(ICON_RESOURCE); }
+    }
+
+    // Why the pill cannot be built, or null when it can. `anchor` is the
+    // response panel or the hub canvas; `fontSource` only supplies the font.
+    public static string CannotBuildReason(RectTransform anchor, TMP_Text fontSource)
+    {
+        if (anchor == null) return "no response panel / canvas to attach the countdown to";
+        if (ReportAnswerButton.LabelFont(fontSource) == null)
+            return "no TMP font (ResponseText has none and TMP_Settings has no default)";
+        if (ClockIcon == null) return "no " + ICON_RESOURCE + " sprite under a Resources folder";
+        return null;
+    }
+
+    // Why the closing panel cannot be built, or null when it can.
+    public static string CannotBuildClosingReason(TMP_Text fontSource)
     {
         if (ReportAnswerButton.LabelFont(fontSource) == null)
             return "no TMP font (ResponseText has none and TMP_Settings has no default)";
@@ -66,31 +101,146 @@ public class SessionTimerUI : MonoBehaviour
         return null;
     }
 
-    // Builds the countdown (once per scene; a second call returns the first).
-    // `fontSource` only supplies the font (null = the TMP default).
-    public static SessionTimerUI ShowCountdown(TMP_Text fontSource)
+    // Character scenes: the pill as a tab on the panel's top-right corner
+    // (once per scene; a second call returns the first).
+    public static SessionTimerUI ShowCountdownAbovePanel(RectTransform panel, TMP_Text fontSource)
     {
         if (Current != null) return Current;
-        if (CannotBuildReason(fontSource) != null) return null;
+        if (CannotBuildReason(panel, fontSource) != null) return null;
 
-        RectTransform root = MakeCanvas("~SessionCountdown", COUNTDOWN_SIZE, CANVAS_SCALE,
-            0.9f, COUNTDOWN_YAW, COUNTDOWN_PITCH, 40f);
-        TMP_Text text = MakeLabel(root, ReportAnswerButton.LabelFont(fontSource), COUNTDOWN_FONT_SIZE, NORMAL);
-        text.alignment = TextAlignmentOptions.Right;
+        SessionTimerUI ui = Build(panel, ReportAnswerButton.LabelFont(fontSource));
+        RectTransform rect = (RectTransform)ui.transform;
+        rect.anchorMin = rect.anchorMax = new Vector2(1f, 1f);
+        rect.pivot = new Vector2(1f, 0f);
+
+        // The response panels are saved squashed (local scale y 0.75 in both
+        // layouts), which a child inherits. Undo whatever scale sits between
+        // the panel and its root canvas so the pill renders at PILL_SIZE in
+        // canvas units, a true pill, with its gap measured in those units too.
+        Canvas root = panel.GetComponentsInParent<Canvas>(true).Last();
+        Vector3 ps = panel.lossyScale, cs = root.transform.lossyScale;
+        Vector3 fix = new Vector3(
+            ps.x != 0f ? cs.x / ps.x : 1f,
+            ps.y != 0f ? cs.y / ps.y : 1f, 1f);
+        rect.localScale = fix;
+        rect.anchoredPosition = new Vector2(0f, PILL_GAP * fix.y);
+        return ui;
+    }
+
+    // Hub: the pill in the top-right corner of the card canvas.
+    public static SessionTimerUI ShowCountdownInCanvas(Canvas canvas, TMP_Text fontSource)
+    {
+        if (Current != null) return Current;
+        Canvas root = canvas != null ? (canvas.rootCanvas != null ? canvas.rootCanvas : canvas) : null;
+        RectTransform canvasRect = root != null ? root.GetComponent<RectTransform>() : null;
+        if (CannotBuildReason(canvasRect, fontSource) != null) return null;
+
+        SessionTimerUI ui = Build(canvasRect, ReportAnswerButton.LabelFont(fontSource));
+        RectTransform rect = (RectTransform)ui.transform;
+        rect.anchorMin = rect.anchorMax = new Vector2(1f, 1f);
+        rect.pivot = new Vector2(1f, 1f);
+        rect.anchoredPosition = new Vector2(-HUB_INSET, -HUB_INSET);
+        rect.SetAsLastSibling();
+        return ui;
+    }
+
+    private static SessionTimerUI Build(RectTransform parent, TMP_FontAsset font)
+    {
+        GameObject go = new GameObject("~SessionCountdown", typeof(RectTransform));
+        RectTransform rect = (RectTransform)go.transform;
+        rect.SetParent(parent, false);
+        rect.sizeDelta = PILL_SIZE;
+
+        // The Image must exist before ImageWithRoundedCorners, which binds to
+        // it in OnEnable and gives it the UI/RoundedCorners material.
+        Image bg = go.AddComponent<Image>();
+        bg.color = PILL_BG;
+        bg.raycastTarget = false;
+        ImageWithRoundedCorners corners = go.AddComponent<ImageWithRoundedCorners>();
+        corners.radius = PILL_SIZE.y * 0.5f;
+
+        GameObject iconGo = new GameObject("Icon", typeof(RectTransform));
+        RectTransform iconRect = (RectTransform)iconGo.transform;
+        iconRect.SetParent(rect, false);
+        iconRect.anchorMin = iconRect.anchorMax = new Vector2(0f, 0.5f);
+        iconRect.pivot = new Vector2(0f, 0.5f);
+        iconRect.anchoredPosition = new Vector2(ICON_LEFT, 0f);
+        iconRect.sizeDelta = new Vector2(ICON_SIZE, ICON_SIZE);
+        Image iconImage = iconGo.AddComponent<Image>();
+        iconImage.sprite = ClockIcon;
+        iconImage.preserveAspect = true;
+        iconImage.raycastTarget = false;
+
+        GameObject labelGo = new GameObject("Label", typeof(RectTransform));
+        RectTransform labelRect = (RectTransform)labelGo.transform;
+        labelRect.SetParent(rect, false);
+        labelRect.anchorMin = Vector2.zero;
+        labelRect.anchorMax = Vector2.one;
+        labelRect.offsetMin = new Vector2(ICON_LEFT + ICON_SIZE + ICON_TEXT_GAP, 0f);
+        labelRect.offsetMax = new Vector2(-TEXT_RIGHT, 0f);
+        TextMeshProUGUI text = labelGo.AddComponent<TextMeshProUGUI>();
+        text.font = font;
+        text.fontSize = PILL_FONT_SIZE;
+        text.alignment = TextAlignmentOptions.MidlineRight;
         text.enableWordWrapping = false;
+        text.raycastTarget = false;
 
-        SessionTimerUI ui = root.gameObject.AddComponent<SessionTimerUI>();
+        SessionTimerUI ui = go.AddComponent<SessionTimerUI>();
+        ui.background = bg;
+        ui.icon = iconImage;
         ui.label = text;
         ui.Refresh();
         Current = ui;
         return ui;
     }
 
+    private void Update()
+    {
+        Refresh();
+    }
+
+    public void Refresh()
+    {
+        ApplyRemaining(SessionClock.Remaining);
+    }
+
+    // Text and colours for a remaining time. Public so the Editor check can
+    // drive the amber state without a running clock.
+    public void ApplyRemaining(float remaining)
+    {
+        if (label == null) return;
+        label.text = SessionClock.Format(remaining);
+        bool emphasise = remaining <= EMPHASIS_SECONDS;
+        if (styled && emphasise == emphasised) return;
+        styled = true;
+        emphasised = emphasise;
+        if (background != null) background.color = emphasise ? PILL_AMBER : PILL_BG;
+        Color fg = emphasise ? TEXT_AMBER : TEXT_NORMAL;
+        label.color = fg;
+        if (icon != null) icon.color = fg;
+    }
+
+    public bool IsEmphasised => emphasised;
+
+    // Headset off and on again: Quest pauses and resumes the app. The clock
+    // is wall-time based so nothing is corrected here; this only logs it.
+    private void OnApplicationPause(bool paused)
+    {
+        Debug.Log($"{SessionClock.LOG} {(paused ? "pause" : "resume")} remaining={SessionClock.Remaining:F0}");
+    }
+
+    private void OnDestroy()
+    {
+        if (Current == this) Current = null;
+    }
+
+    // ----- Closing panel -----
+
     // Builds the closing panel and removes the countdown. Returns the panel's
     // root, or null when there is no font or head. Exit quits the app.
     public static GameObject ShowClosingPanel(TMP_Text fontSource)
     {
-        if (CannotBuildReason(fontSource) != null) return null;
+        if (CannotBuildClosingReason(fontSource) != null) return null;
         if (Current != null)
         {
             Destroy(Current.gameObject);
@@ -163,38 +313,7 @@ public class SessionTimerUI : MonoBehaviour
         ray.InjectOptionalPointableElement(pointableCanvas);
     }
 
-    private void Update()
-    {
-        Refresh();
-    }
-
-    public void Refresh()
-    {
-        if (label == null) return;
-        float remaining = SessionClock.Remaining;
-        label.text = SessionClock.Format(remaining);
-        bool emphasise = remaining <= EMPHASIS_SECONDS;
-        if (emphasise != emphasised || label.color.a == 0f)
-        {
-            emphasised = emphasise;
-            label.color = emphasise ? EMPHASIS : NORMAL;
-        }
-    }
-
-    // Headset off and on again: Quest pauses and resumes the app. The clock
-    // is wall-time based so nothing is corrected here; this only logs it.
-    private void OnApplicationPause(bool paused)
-    {
-        Debug.Log($"{SessionClock.LOG} {(paused ? "pause" : "resume")} remaining={SessionClock.Remaining:F0}");
-    }
-
-    private void OnDestroy()
-    {
-        if (Current == this) Current = null;
-    }
-
-    // A world-space canvas root following the head via TagAlong. No ISDK ray
-    // components: neither canvas has anything to press.
+    // A world-space canvas root following the head via TagAlong.
     private static RectTransform MakeCanvas(string name, Vector2 size, float scale,
         float distance, float yaw, float pitch, float followAngle)
     {

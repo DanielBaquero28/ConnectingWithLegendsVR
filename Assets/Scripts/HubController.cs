@@ -74,7 +74,13 @@ public class HubController : MonoBehaviour
         // still counting (shown) or already over (closed again, no character
         // to say goodbye here). A closed session blocks the cards for good.
         if (SessionClock.Closed) CloseSession();
-        else if (SessionClock.Started) SessionTimerUI.ShowCountdown(null);
+        else if (SessionClock.Started)
+        {
+            Canvas hubCanvas = cardTemplate.GetComponentInParent<Canvas>(true);
+            if (SessionTimerUI.ShowCountdownInCanvas(hubCanvas, null) == null)
+                Debug.LogError("[Hub] Session countdown could not be built: " +
+                               (SessionTimerUI.CannotBuildReason(hubCanvas != null ? (RectTransform)hubCanvas.transform : null, null) ?? "unknown"));
+        }
     }
 
     private void Update()
@@ -102,7 +108,7 @@ public class HubController : MonoBehaviour
             group.blocksRaycasts = false;
         }
         if (SessionTimerUI.ShowClosingPanel(null) == null)
-            Debug.LogError("[Hub] Closing panel could not be built: " + (SessionTimerUI.CannotBuildReason(null) ?? "unknown"));
+            Debug.LogError("[Hub] Closing panel could not be built: " + (SessionTimerUI.CannotBuildClosingReason(null) ?? "unknown"));
         SessionClock.MarkClosed();
     }
 
