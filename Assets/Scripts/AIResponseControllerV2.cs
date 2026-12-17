@@ -84,31 +84,14 @@ public class AIResponseControllerV2 : MonoBehaviour
     public event System.Action ExitRequested;
 
     // ----- Session timer -----
-    // The clock itself is SessionClock (headset-wide, survives scene loads).
-    // This component starts it when the character's intro ends, shows the
-    // countdown, and runs the end sequence when it expires: input stops at
+    // The clock itself is SessionClock (headset-wide, survives scene loads);
+    // the hub starts it when the welcome panel's Start is pressed, and holds
+    // its Inspector duration. This component shows the countdown pill while
+    // the clock runs and the end sequence when it expires: input stops at
     // once, any recording / request / answer is cut (a crisis message is let
     // finish), the character's fixed goodbye plays through the reply
     // AudioSource (so SALSA lip-syncs it), then the closing panel goes up.
     // No server call anywhere on that path: it works offline.
-    [Header("Session timer")]
-    [Tooltip("Length of the whole headset session in seconds, from the end of the first " +
-             "character's intro. Default 900 (15 minutes). Keep it identical in every " +
-             "character scene; the first scene entered is the one that starts the clock.")]
-    [SerializeField] private float sessionSeconds = 900f;
-
-    [Tooltip("EDITOR AND DEVELOPMENT BUILDS ONLY: use Debug Session Seconds instead. " +
-             "Ignored by release builds, so a short timer can never ship.")]
-    [SerializeField] private bool useDebugDuration = false;
-
-    [Tooltip("The short duration used when Use Debug Duration is on (Editor / Development Build).")]
-    [SerializeField] private float debugSessionSeconds = 60f;
-
-    // Read by the Editor check (ConversationButtonsCheck): same duration in
-    // every scene, debug override off in the saved scenes.
-    public float SessionSeconds => sessionSeconds;
-    public bool UseDebugDuration => useDebugDuration;
-
     // How long the end sequence waits for a playing crisis message, and how
     // much past the goodbye clip's length it waits for the clip to finish,
     // before moving on regardless (a stuck AudioSource must not stop the close).
@@ -166,52 +149,19 @@ public class AIResponseControllerV2 : MonoBehaviour
 
         Debug.Log($"--- CONNECTION STARTED: proxy session {sessionId} ---");
 
-        // Session timer. The clock starts when THIS character's intro ends,
-        // unless it is already running from an earlier character (then the
-        // countdown goes up straight away). No intro player in the scene is a
-        // wiring error, but the timer must still exist: start it now.
-        introPlayer = FindObjectOfType<CharacterIntroPlayer>();
-        if (introPlayer != null)
-            introPlayer.IntroFinished += OnIntroFinished;
-        else
-            Debug.LogError("[AI] No CharacterIntroPlayer in the scene; starting the session clock now instead of after the intro.");
-
+        // Session timer: started in the hub (welcome panel's Start), so here it
+        // is already running and the pill goes up at once. A scene launched
+        // directly in the Editor has no hub and therefore no timer.
+        introPlayer = FindObjectOfType<CharacterIntroPlayer>(); // for the expiry log's state code
         if (SessionClock.Started)
         {
             Debug.Log($"{SessionClock.LOG} scene remaining={SessionClock.Remaining:F0}");
             ShowCountdown();
         }
-        else if (introPlayer == null)
+        else
         {
-            StartSessionClock();
+            Debug.LogWarning("[AI] Session clock not running (scene opened without the hub's welcome Start): no session timer this run.");
         }
-    }
-
-    private void OnDestroy()
-    {
-        if (introPlayer != null) introPlayer.IntroFinished -= OnIntroFinished;
-    }
-
-    private void OnIntroFinished()
-    {
-        if (sessionEnded) return;
-        StartSessionClock();
-    }
-
-    private void StartSessionClock()
-    {
-        float seconds = sessionSeconds;
-        bool debug = false;
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-        // Release builds compile this out: they always use sessionSeconds.
-        if (useDebugDuration)
-        {
-            seconds = debugSessionSeconds;
-            debug = true;
-        }
-#endif
-        SessionClock.Start(seconds, debug);
-        ShowCountdown();
     }
 
     // The pill hangs off the response panel (ResponseText's parent), so it

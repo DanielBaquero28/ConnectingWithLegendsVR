@@ -13,6 +13,9 @@ using UnityEngine.UI;
 // "Once per launch" is a static flag: statics survive the scene loads between
 // the hub and the character scenes but start fresh when the app process
 // starts, so a return to the hub never shows it again while a cold start does.
+//
+// Session timer: pressing Start is the start of the headset session. The
+// caller (HubController) passes `onStart`, which starts SessionClock.
 public static class HubWelcomePanel
 {
     private const string TITLE = "Welcome to History Speaks.";
@@ -26,7 +29,8 @@ public static class HubWelcomePanel
 
     // Shows the panel over `canvas` the first time it is called in this app
     // launch; later calls do nothing. Returns true if it is now showing.
-    public static bool ShowOncePerLaunch(Canvas canvas)
+    // `onStart` runs once, when Start is pressed, before the panel closes.
+    public static bool ShowOncePerLaunch(Canvas canvas, Action onStart)
     {
         if (shownThisLaunch || canvas == null) return false;
 
@@ -54,6 +58,7 @@ public static class HubWelcomePanel
         {
             if (fired) return;
             fired = true;
+            onStart?.Invoke();
             Destroy();
         });
 
@@ -64,7 +69,17 @@ public static class HubWelcomePanel
     private static void Destroy()
     {
         if (current == null) return;
-        UnityEngine.Object.Destroy(current);
+        if (Application.isPlaying) UnityEngine.Object.Destroy(current);
+        else UnityEngine.Object.DestroyImmediate(current); // Editor check presses Start in edit mode
         current = null;
     }
+
+#if UNITY_EDITOR
+    // ConversationButtonsCheck only: the panel can be shown again.
+    public static void ResetForEditorCheck()
+    {
+        Destroy();
+        shownThisLaunch = false;
+    }
+#endif
 }

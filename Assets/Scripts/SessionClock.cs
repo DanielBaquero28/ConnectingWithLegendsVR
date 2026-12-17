@@ -2,10 +2,10 @@ using System;
 using UnityEngine;
 
 // The 15-minute session clock. One per HEADSET SESSION, not per character
-// scene: it starts when the first character finishes introducing himself and
-// keeps running through Back to Hub, the hub itself, another character, and
+// scene: it starts when the student presses Start on the hub's welcome panel
+// (HubController) and keeps running through every character, Back to Hub and
 // the headset being taken off. It only resets when the app restarts (teachers
-// restart the app between students).
+// press Exit or restart the app between students).
 //
 // Static on purpose, like CharacterSession: it survives every scene load
 // without a persistent GameObject and has no SerializeFields to lose on Quest.
@@ -32,18 +32,32 @@ public static class SessionClock
     private static DateTime endUtc;
     private static float endRealtime;
 
+    // What started the clock, logged as trigger=N.
+    public const int TRIGGER_WELCOME_START = 1; // the welcome panel's Start button
+    public const int TRIGGER_NO_WELCOME = 2;    // the panel could not be built: the hub opening
+
     // Starts the clock if it is not running yet. Returns false (and logs
-    // nothing) when it already was: a second character does not restart it.
-    public static bool Start(float seconds, bool debug)
+    // nothing) when it already was.
+    public static bool Start(float seconds, bool debug, int trigger)
     {
         if (Started) return false;
         Started = true;
         Duration = Mathf.Max(1f, seconds);
         endUtc = DateTime.UtcNow.AddSeconds(Duration);
         endRealtime = Time.realtimeSinceStartup + Duration;
-        Debug.Log($"{LOG} start duration={Duration:F0} debug={(debug ? 1 : 0)}");
+        Debug.Log($"{LOG} start duration={Duration:F0} debug={(debug ? 1 : 0)} trigger={trigger}");
         return true;
     }
+
+#if UNITY_EDITOR
+    // ConversationButtonsCheck only: back to "never started" around its run.
+    public static void ResetForEditorCheck()
+    {
+        Started = false;
+        Closed = false;
+        Duration = 0f;
+    }
+#endif
 
     // Seconds left, never negative, 0 when not started.
     public static float Remaining

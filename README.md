@@ -48,13 +48,13 @@ Traditional history education often relies on passive learning through textbooks
 
 ## ⏱️ Session timer
 
-Every headset session is limited to **15 minutes of conversation**. The clock starts when the first character finishes introducing themself and counts down in a small `mm:ss` pill on the top-right corner of the conversation board (amber for the last minute). At 00:00 the character stops whatever they are doing, says goodbye, and a closing panel asks the student to take off the headset and continue with pen and paper. No further questions are accepted; the panel's only control is **Exit**, which quits the app.
+Every headset session is limited to **15 minutes of conversation**. The clock starts when the student presses **Start** on the hub's welcome panel and counts down in a small `mm:ss` pill on the top-right corner of the conversation board (amber for the last minute). At 00:00 the character stops whatever they are doing, says goodbye, and a closing panel asks the student to take off the headset and continue with pen and paper. No further questions are accepted; the panel's only control is **Exit**, which quits the app.
 
-- The timer covers the **whole headset session**, not one character: going Back to Hub and picking another character does not restart it, and it keeps running while the headset is off. **It only resets when the app restarts.** Teachers press Exit (or restart the app) between students.
+- The timer covers the **whole headset session**, not one character: the pill is already counting in the hub, going Back to Hub and picking another character does not restart it, and it keeps running while the headset is off. **It only resets when the app restarts.** Teachers press Exit (or restart the app) between students.
 - The goodbye and the closing panel need no network: they work with Wi-Fi off.
-- Logcat: `adb logcat -s Unity | grep "\[SessionTimer\]"` shows `start`, `expired`, `goodbye start/end` and `closed`, numbers only.
+- Logcat: `adb logcat -s Unity | grep "\[SessionTimer\]"` shows `start`, `expired`, `goodbye start/end` and `closed`, numbers only. `start … trigger=1` means the welcome panel's Start; `trigger=2` means the panel could not be built and the clock started when the hub opened.
 
-**Debug duration (Editor and Development Builds only).** On each character scene's `AIResponseControllerV2`, the *Session timer* section has `Session Seconds` (900) plus `Use Debug Duration` and `Debug Session Seconds` (60). Tick `Use Debug Duration` to test the end sequence in a minute. Release builds ignore the debug fields entirely (compiled out), so a short timer cannot ship; the Editor check (`HistorySpeaks > Check Conversation Buttons`) also fails if a saved scene has it ticked or a different `Session Seconds` from the others.
+**Debug duration (Editor and Development Builds only).** On HubScene's `HubController`, the *Session timer* section has `Session Seconds` (900) plus `Use Debug Duration` and `Debug Session Seconds` (60). Tick `Use Debug Duration` to test the end sequence in a minute. Release builds ignore the debug fields entirely (compiled out), so a short timer cannot ship; the Editor check (`HistorySpeaks > Check Conversation Buttons`) also fails if the saved hub has it ticked. Start from HubScene to test the timer: a character scene opened directly has no timer.
 
 ## 📌 Future Enhancements (Beyond MVP Scope)
 

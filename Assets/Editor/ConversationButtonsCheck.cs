@@ -36,12 +36,14 @@ using UnityEngine.UI;
 // side-by-side layout (MLKScene) the response panel's top edge matches the
 // field's top edge (see PromptFieldSetup).
 //
-// Session timer (2026-12-16): the Inspector duration is the same in every
-// scene with the debug override off; the countdown pill builds as a tab on
+// Session timer (2026-12-16): the countdown pill builds as a tab on
 // the response panel's top-right corner, above the text, clear of Record,
 // Submit, the field, Report and Back to Hub, and turns amber at 1:00; the
 // closing panel builds straight ahead with Exit as its only button. The hub
 // is checked too: the same pill in the top-right of the card canvas.
+// 2026-12-17: the clock starts on the hub welcome panel's Start (pressed here
+// in edit mode), not on a character's intro; the hub's HubController holds
+// the duration, with the debug override off in the saved scene.
 // 2026-12-17: the recording countdown / "Processing..." label, placed as at
 // runtime, keeps its rendered text (longest strings) clear of the pill,
 // Record, Submit, the field, Report and the response text.
@@ -83,7 +85,6 @@ public static class ConversationButtonsCheck
     {
         var failures = new List<string>();
         checkedScenes = 0;
-        firstSessionSeconds = null;
 
         var registry = AssetDatabase.LoadAssetAtPath<CharacterRegistry>(REGISTRY_PATH);
         if (registry == null)
@@ -174,23 +175,14 @@ public static class ConversationButtonsCheck
         }
     }
 
-    // Session timer: the Inspector duration is the same in every scene with
-    // the debug override off; the pill builds as a tab on the response
+    // Session timer: the pill builds as a tab on the response
     // panel's top-right corner, above the text and clear of Record, Submit,
     // the field, Report and Back to Hub (from the spawn pose and facing the
     // prompt canvas), and turns amber at 1:00; the closing panel builds
     // straight ahead, within reach, facing the head, with Exit at the bottom.
-    private static float? firstSessionSeconds;
-
     private static string CheckSessionTimer(AIResponseControllerV2 controller, SessionTimerUI countdown,
         GameObject closing, Button back, Button report, TMP_Text responseText, string sceneName)
     {
-        if (controller.UseDebugDuration) return "Use Debug Duration is ticked in the saved scene";
-        if (controller.SessionSeconds < 60f) return $"Session Seconds is {controller.SessionSeconds}";
-        if (firstSessionSeconds == null) firstSessionSeconds = controller.SessionSeconds;
-        else if (!Mathf.Approximately(firstSessionSeconds.Value, controller.SessionSeconds))
-            return $"Session Seconds is {controller.SessionSeconds}, other scenes have {firstSessionSeconds.Value}";
-
         if (closing == null) return "closing panel was not built";
         TMP_Text closingText = closing.GetComponentInChildren<TMP_Text>(true);
         if (closingText == null || closingText.font == null || closingText.text != SessionTimerUI.CLOSING_TEXT)
@@ -267,7 +259,7 @@ public static class ConversationButtonsCheck
             Object.DestroyImmediate(standIn);
         }
 
-        Debug.Log($"[ButtonsCheck]   {sceneName}: session {controller.SessionSeconds:F0} s, countdown pill {pillNote}, Back to Hub {backNote}; " +
+        Debug.Log($"[ButtonsCheck]   {sceneName}: countdown pill {pillNote}, Back to Hub {backNote}; " +
                   $"closing panel {closingOffset.magnitude:F2} m ahead, {closingYaw:F0} deg off, Exit at the bottom with ray input");
         Debug.Log($"[ButtonsCheck]   {sceneName}: recording countdown {labelNote}");
         return null;
@@ -364,10 +356,38 @@ public static class ConversationButtonsCheck
         Canvas canvas = template != null ? template.GetComponentInParent<Canvas>(true) : null;
         if (canvas == null) return "no CharacterCard template / card canvas found";
         Canvas root = canvas.rootCanvas != null ? canvas.rootCanvas : canvas;
+        HubController hub = Object.FindObjectsOfType<HubController>(true).FirstOrDefault();
+        if (hub == null) return "no HubController";
+        if (hub.UseDebugDuration) return "Use Debug Duration is ticked on HubController in the saved scene";
+        if (hub.SessionSeconds < 60f) return $"HubController Session Seconds is {hub.SessionSeconds}";
 
-        SessionTimerUI pill = SessionTimerUI.ShowCountdownInCanvas(canvas, null);
+        string sourceFail = CheckClockStartSource();
+        if (sourceFail != null) return sourceFail;
+
+        // The clock starts on the welcome panel's Start and the pill goes up
+        // then: show the panel as HubController.Start does, check the clock is
+        // still off, press Start, check it runs with the hub's duration.
+        SessionClock.ResetForEditorCheck();
+        HubWelcomePanel.ResetForEditorCheck();
+        SessionTimerUI pill = null;
         try
         {
+            hub.ShowWelcomeAndArmClock();
+            GameObject welcome = root.transform.Cast<Transform>().Select(t => t.gameObject).FirstOrDefault(g => g.name == "~HubWelcome");
+            if (welcome == null) return "welcome panel was not shown";
+            if (SessionClock.Started) return "the clock started before the welcome panel's Start was pressed";
+            if (SessionTimerUI.Current != null) return "the countdown pill is up before Start was pressed";
+            Button start = welcome.GetComponentsInChildren<Button>(true)
+                .FirstOrDefault(b => b.GetComponentInChildren<TMP_Text>(true)?.text == "Start");
+            if (start == null) return "welcome panel has no Start button";
+            start.onClick.Invoke();
+            if (!SessionClock.Started) return "pressing the welcome panel's Start did not start the clock";
+            if (!Mathf.Approximately(SessionClock.Duration, hub.SessionSeconds))
+                return $"the clock started with {SessionClock.Duration} s, HubController has {hub.SessionSeconds}";
+            pill = SessionTimerUI.Current;
+            if (pill == null) return "no countdown pill in the hub after Start";
+
+
             var others = new List<(string what, RectTransform rect)>();
             foreach (Button b in root.GetComponentsInChildren<Button>(false))
                 others.Add((b.name, (RectTransform)b.transform));
@@ -376,13 +396,33 @@ public static class ConversationButtonsCheck
                     others.Add((t.name, (RectTransform)t.transform));
             string fail = CheckPill(pill, (RectTransform)root.transform, true, others, out string note);
             if (fail != null) return fail;
-            Debug.Log($"[ButtonsCheck]   {scene.name}: countdown pill {note}");
+            Debug.Log($"[ButtonsCheck]   {scene.name}: clock starts on the welcome panel's Start ({SessionClock.Duration:F0} s), " +
+                      $"not before; SessionClock.Start only in HubController; countdown pill {note}");
             return null;
         }
         finally
         {
             if (pill != null) Object.DestroyImmediate(pill.gameObject);
+            HubWelcomePanel.ResetForEditorCheck();
+            SessionClock.ResetForEditorCheck();
         }
+    }
+
+    // The clock has exactly one starter: HubController (the welcome panel's
+    // Start, or its no-panel fallback). Nothing on the intro path starts it.
+    private static string CheckClockStartSource()
+    {
+        var starters = Directory.GetFiles("Assets/Scripts", "*.cs", SearchOption.AllDirectories)
+            .Where(f => File.ReadAllText(f).Contains("SessionClock.Start("))
+            .Select(Path.GetFileName).ToList();
+        if (starters.Count != 1 || starters[0] != "HubController.cs")
+            return "SessionClock.Start is called from: " + (starters.Count == 0 ? "nowhere" : string.Join(", ", starters));
+        foreach (string f in new[] { "CharacterIntroPlayer.cs", "AIResponseControllerV2.cs" })
+        {
+            string path = Directory.GetFiles("Assets/Scripts", f, SearchOption.AllDirectories).FirstOrDefault();
+            if (path != null && File.ReadAllText(path).Contains("IntroFinished")) return f + " still has an intro-finished clock path";
+        }
+        return null;
     }
 
     // Shared pill checks. `anchor` is the response panel (tab above its
@@ -394,7 +434,11 @@ public static class ConversationButtonsCheck
         if (pill == null) return "session countdown was not built";
         TMP_Text label = pill.GetComponentInChildren<TMP_Text>(true);
         if (label == null || label.font == null) return "countdown label has no font";
-        if (label.text != SessionClock.Format(0f)) return $"countdown reads '{label.text}' with the clock not started";
+        // Reads the clock: 00:00 when it is not running (character scenes
+        // here), the time left when it is (the hub, after Start was pressed).
+        float left = SessionClock.Remaining;
+        if (label.text != SessionClock.Format(left) && label.text != SessionClock.Format(left + 1f))
+            return $"countdown reads '{label.text}', the clock has {SessionClock.Format(left)} left";
         if (!Mathf.Approximately(label.fontSize, SessionTimerUI.PILL_FONT_SIZE)) return $"countdown text is {label.fontSize} pt";
         Image[] images = pill.GetComponentsInChildren<Image>(true);
         Image bg = pill.GetComponent<Image>();

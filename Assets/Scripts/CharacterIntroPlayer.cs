@@ -76,10 +76,8 @@ public class CharacterIntroPlayer : MonoBehaviour
     private bool hasPlayed;
 
     // Session timer: true from the board click until the intro routine hands
-    // input back; raised once when it does (also when the intro was skipped or
-    // cut short). AIResponseControllerV2 starts the session clock on it.
+    // input back. Read when the clock runs out (the log's state code).
     public bool IsPlaying { get; private set; }
-    public event System.Action IntroFinished;
 
     // Hooked to the board button's On Click () in the Inspector — the same event
     // that reveals the character and the prompt canvas.
@@ -144,7 +142,6 @@ public class CharacterIntroPlayer : MonoBehaviour
         // the timer cannot unlock the buttons again.
         SetInputEnabled(true);
         IsPlaying = false;
-        IntroFinished?.Invoke();
     }
 
     // Reuses the existing lock so the intro obeys the same rule as recording and
