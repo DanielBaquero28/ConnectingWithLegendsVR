@@ -127,6 +127,19 @@ public class SessionTimerUI : MonoBehaviour
         return ui;
     }
 
+    // Where ShowCountdownAbovePanel puts (or will put) the pill, in the local
+    // units of the panel's root canvas — the space the pill is PILL_SIZE in.
+    // Readable before the pill exists, so other labels can keep out of its way.
+    public static Rect PillAreaAbove(RectTransform panel, out Transform rootSpace)
+    {
+        rootSpace = panel.GetComponentsInParent<Canvas>(true).Last().transform;
+        var corners = new Vector3[4];
+        panel.GetWorldCorners(corners);
+        Vector3 a = rootSpace.InverseTransformPoint(corners[0]), b = rootSpace.InverseTransformPoint(corners[2]);
+        float right = Mathf.Max(a.x, b.x), top = Mathf.Max(a.y, b.y);
+        return new Rect(right - PILL_SIZE.x, top + PILL_GAP, PILL_SIZE.x, PILL_SIZE.y);
+    }
+
     // Hub: the pill in the top-right corner of the card canvas.
     public static SessionTimerUI ShowCountdownInCanvas(Canvas canvas, TMP_Text fontSource)
     {

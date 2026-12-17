@@ -42,6 +42,9 @@ using UnityEngine.UI;
 // Submit, the field, Report and Back to Hub, and turns amber at 1:00; the
 // closing panel builds straight ahead with Exit as its only button. The hub
 // is checked too: the same pill in the top-right of the card canvas.
+// 2026-12-17: the recording countdown / "Processing..." label, placed as at
+// runtime, keeps its rendered text (longest strings) clear of the pill,
+// Record, Submit, the field, Report and the response text.
 //
 // Menu: HistorySpeaks > Check Conversation Buttons.
 // Batch (Editor closed):
@@ -123,7 +126,7 @@ public static class ConversationButtonsCheck
 
         if (failures.Count == 0)
             Debug.Log($"[ButtonsCheck] PASSED: both buttons build, the crisis message fits, the session timer " +
-                      $"pill and closing panel build and nothing overlaps in all {checkedScenes} character scenes and the hub.");
+                      $"pill, recording countdown and closing panel build and nothing overlaps in all {checkedScenes} character scenes and the hub.");
         else
             foreach (string f in failures) Debug.LogError("[ButtonsCheck] FAIL - " + f);
         return failures;
@@ -232,6 +235,9 @@ public static class ConversationButtonsCheck
         if (controller.PromptField != null) others.Add(("the prompt field", (RectTransform)controller.PromptField.transform));
         string pillFail = CheckPill(countdown, panel, false, others, out string pillNote);
         if (pillFail != null) return pillFail;
+        string labelFail = CheckRecordingCountdown(voice, controller, panel, (RectTransform)countdown.transform,
+            report, responseText, out string labelNote);
+        if (labelFail != null) return labelFail;
 
         // Back to Hub must not sit over the pill, from the spawn pose and from
         // a stand-in head facing the prompt canvas (the conversation pose).
@@ -263,7 +269,86 @@ public static class ConversationButtonsCheck
 
         Debug.Log($"[ButtonsCheck]   {sceneName}: session {controller.SessionSeconds:F0} s, countdown pill {pillNote}, Back to Hub {backNote}; " +
                   $"closing panel {closingOffset.magnitude:F2} m ahead, {closingYaw:F0} deg off, Exit at the bottom with ray input");
+        Debug.Log($"[ButtonsCheck]   {sceneName}: recording countdown {labelNote}");
         return null;
+    }
+
+    // The recording countdown / "Processing..." label (VoiceRecognitionController.
+    // CountdownText), placed exactly as at runtime (PlaceCountdown). Its
+    // rendered glyph bounds with each of the longest strings must sit inside
+    // its own rect on one line and clear of the pill, Record, Submit, the
+    // field, Report, New Question (when active) and the response text's rect.
+    // The prompt canvas is saved inactive and TMP only lays out active text,
+    // so the label's ancestors are switched on for the measurement (as they
+    // are whenever a student records) and switched back off afterwards.
+    private static string CheckRecordingCountdown(VoiceRecognitionController voice, AIResponseControllerV2 controller,
+        RectTransform panel, RectTransform pill, Button report, TMP_Text responseText, out string note)
+    {
+        note = null;
+        if (voice == null || voice.CountdownText == null) return "VoiceRecognitionController.CountdownText is not set";
+        TMP_Text label = voice.CountdownText;
+        Transform space = panel.GetComponentsInParent<Canvas>(true).Last().transform;
+        if (label.GetComponentsInParent<Canvas>(true).Last().transform != space)
+            return "countdown text is not on the response panel's root canvas";
+
+        // The runtime placement reads the pill's area before the pill exists.
+        Rect area = SessionTimerUI.PillAreaAbove(panel, out _);
+        Rect built = RectIn(pill, space);
+        if (Mathf.Abs(area.xMin - built.xMin) > 0.5f || Mathf.Abs(area.yMin - built.yMin) > 0.5f ||
+            Mathf.Abs(area.width - built.width) > 0.5f || Mathf.Abs(area.height - built.height) > 0.5f)
+            return $"PillAreaAbove {area} disagrees with the built pill {built}";
+
+        var targets = new List<(string what, RectTransform rect)>
+        {
+            ("the pill", pill),
+            ("the response text", (RectTransform)responseText.transform),
+        };
+        if (report != null) targets.Add(("Report", (RectTransform)report.transform));
+        if (voice.RecordButton != null) targets.Add(("Record", (RectTransform)voice.RecordButton.transform));
+        if (voice.SubmitButton != null) targets.Add(("Submit", (RectTransform)voice.SubmitButton.transform));
+        if (voice.NewQuestionButton != null) targets.Add(("New Question", (RectTransform)voice.NewQuestionButton.transform));
+        if (controller.PromptField != null) targets.Add(("the prompt field", (RectTransform)controller.PromptField.transform));
+
+        var switchedOn = new List<GameObject>();
+        for (Transform t = label.transform; t != null; t = t.parent)
+            if (!t.gameObject.activeSelf) { t.gameObject.SetActive(true); switchedOn.Add(t.gameObject); }
+        string savedText = label.text;
+        try
+        {
+            string fail = VoiceRecognitionController.PlaceCountdown(label, panel);
+            if (fail != null) return "countdown text not placed: " + fail;
+            if (label.enableWordWrapping) return "countdown text still wraps";
+            if (label.fontSize < VoiceRecognitionController.COUNTDOWN_MIN_FONT) return $"countdown text is {label.fontSize} pt";
+
+            Rect own = RectIn(label.rectTransform, space);
+            string longestCount = VoiceRecognitionController.CountdownLabel(VoiceRecognitionController.LONGEST_COUNTDOWN_SECONDS);
+            var clear = new Dictionary<string, float>();
+            foreach (string s in new[] { longestCount, VoiceRecognitionController.PROCESSING_TEXT })
+            {
+                label.text = s;
+                Rect g = TextBoundsIn(label, space);
+                if (g.width <= 0f || g.height <= 0f) return $"countdown text '{s}' renders nothing";
+                if (g.xMin < own.xMin - 0.5f || g.xMax > own.xMax + 0.5f || g.yMin < own.yMin - 0.5f || g.yMax > own.yMax + 0.5f)
+                    return $"countdown text '{s}' ({g.width:F0}x{g.height:F0}) overflows its {own.width:F0}x{own.height:F0} rect";
+                foreach (var (what, rect) in targets)
+                {
+                    if (!rect.gameObject.activeSelf) continue;
+                    Rect o = RectIn(rect, space);
+                    if (o.width <= 0f || o.height <= 0f) continue;
+                    if (o.Overlaps(g)) return $"countdown text '{s}' overlaps {what}";
+                    float gap = Mathf.Max(o.xMin - g.xMax, g.xMin - o.xMax, o.yMin - g.yMax, g.yMin - o.yMax);
+                    clear[what] = clear.TryGetValue(what, out float prev) ? Mathf.Min(prev, gap) : gap;
+                }
+            }
+            note = $"'{longestCount}' / '{VoiceRecognitionController.PROCESSING_TEXT}' at {label.fontSize:F0} pt in a {own.width:F0}x{own.height:F0} rect, " +
+                   $"clear of (px): {string.Join(", ", clear.Select(kv => $"{kv.Key} {kv.Value:F0}"))}";
+            return null;
+        }
+        finally
+        {
+            label.text = savedText;
+            for (int i = switchedOn.Count - 1; i >= 0; i--) switchedOn[i].SetActive(false);
+        }
     }
 
     // HubScene: the pill in the top-right corner of the card canvas, clear of
