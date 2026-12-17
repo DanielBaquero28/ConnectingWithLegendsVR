@@ -84,3 +84,6 @@ compile.log
 
 # Voice recast audition samples (local only)
 voice-samples/
+
+# Session timer preview renders (Editor: HistorySpeaks > Render Session Timer Previews)
+/previews/

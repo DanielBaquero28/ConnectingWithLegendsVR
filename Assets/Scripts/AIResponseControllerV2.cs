@@ -164,12 +164,13 @@ public class AIResponseControllerV2 : MonoBehaviour
         }
     }
 
-    // The pill hangs off the response panel (ResponseText's parent), so it
-    // follows the panel in every layout and never covers the text.
+    // The pill goes in the board's title row (MLK), or hangs off the response
+    // panel (ResponseText's parent) where there is no board panel (old
+    // layout). See SessionTimerUI.
     private void ShowCountdown()
     {
         RectTransform panel = ResponseText != null ? ResponseText.transform.parent as RectTransform : null;
-        if (SessionTimerUI.ShowCountdownAbovePanel(panel, ResponseText) == null)
+        if (SessionTimerUI.ShowCountdownForPanel(panel, ResponseText) == null)
             Debug.LogError("[AI] Session countdown could not be built: " +
                            (SessionTimerUI.CannotBuildReason(panel, ResponseText) ?? "unknown"));
     }

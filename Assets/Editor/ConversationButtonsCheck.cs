@@ -41,6 +41,12 @@ using UnityEngine.UI;
 // Submit, the field, Report and Back to Hub, and turns amber at 1:00; the
 // closing panel builds straight ahead with Exit as its only button. The hub
 // is checked too: the same pill in the top-right of the card canvas.
+// 2026-12-17 (title row): where the board has a title row (MLK, the hub) the
+// pill sits at its right end, TITLE_ROW_INSET in from the board's right edge,
+// centred on the title's line (±4), clear of the title's glyphs (one line, not
+// truncated, rect ending TITLE_CLEARANCE before the pill, >= 90% size) and of
+// every card and control; the old layout keeps the tab above the panel. The
+// prompt canvas is switched on for these measurements, as for a student.
 // 2026-12-17: the clock starts on the hub welcome panel's Start (pressed here
 // in edit mode), not on a character's intro; the hub's HubController holds
 // the duration, with the debug override off in the saved scene.
@@ -155,8 +161,14 @@ public static class ConversationButtonsCheck
 
         Button report = ReportAnswerButton.Build(responseText, null);
         Button back = BackToHubButton.Build(responseText, null);
-        SessionTimerUI countdown = SessionTimerUI.ShowCountdownAbovePanel((RectTransform)responseText.transform.parent, responseText);
-        GameObject closing = SessionTimerUI.ShowClosingPanel(responseText);
+        // The prompt canvas is saved inactive and appears once the student is
+        // talking: switch it on (as then) so the title-row pill places itself
+        // and TMP measures real glyphs; switched back off below.
+        var switchedOn = new List<GameObject>();
+        foreach (Transform start in new[] { responseText.transform, controllers[0].PromptField != null ? controllers[0].PromptField.transform : null })
+            for (Transform t = start; t != null; t = t.parent)
+                if (!t.gameObject.activeSelf) { t.gameObject.SetActive(true); switchedOn.Add(t.gameObject); }
+        SessionTimerUI countdown = SessionTimerUI.ShowCountdownForPanel((RectTransform)responseText.transform.parent, responseText);
         try
         {
             return CheckButton(report, "Report", false)
@@ -164,68 +176,52 @@ public static class ConversationButtonsCheck
                     ? "Report button is not under the response panel" : null)
                 ?? CheckButton(back, "Back to Hub", true)
                 ?? CheckBackToHubCanvas(back, responseText, scene.name)
-                ?? CheckSessionTimer(controllers[0], countdown, closing, back, report, responseText, scene.name);
+                ?? CheckSessionTimer(controllers[0], countdown, back, report, responseText, scene.name);
         }
         finally
         {
             if (report != null) Object.DestroyImmediate(report.gameObject);
             if (back != null) Object.DestroyImmediate(back.GetComponentInParent<Canvas>(true).gameObject);
             if (countdown != null) Object.DestroyImmediate(countdown.gameObject);
-            if (closing != null) Object.DestroyImmediate(closing);
+            for (int i = switchedOn.Count - 1; i >= 0; i--) switchedOn[i].SetActive(false);
         }
     }
 
-    // Session timer: the pill builds as a tab on the response
-    // panel's top-right corner, above the text and clear of Record, Submit,
-    // the field, Report and Back to Hub (from the spawn pose and facing the
-    // prompt canvas), and turns amber at 1:00; the closing panel builds
-    // straight ahead, within reach, facing the head, with Exit at the bottom.
+    // Session timer: the pill builds in the board's title row (MLK) or as a
+    // tab on the response panel's top-right corner (old layout), clear of the
+    // title, Record, Submit, the field, Report, every other control and Back
+    // to Hub (from the spawn pose and facing the prompt canvas), and turns
+    // amber at 1:00; the "12s" / "Processing..." label keeps clear of it; the
+    // closing panel (built last: it removes the pill) goes straight ahead,
+    // within reach, facing the head, with Exit at the bottom.
     private static string CheckSessionTimer(AIResponseControllerV2 controller, SessionTimerUI countdown,
-        GameObject closing, Button back, Button report, TMP_Text responseText, string sceneName)
+        Button back, Button report, TMP_Text responseText, string sceneName)
     {
-        if (closing == null) return "closing panel was not built";
-        TMP_Text closingText = closing.GetComponentInChildren<TMP_Text>(true);
-        if (closingText == null || closingText.font == null || closingText.text != SessionTimerUI.CLOSING_TEXT)
-            return "closing panel text is missing";
-        if (closing.GetComponent<Image>() == null || !closing.GetComponent<Image>().raycastTarget)
-            return "closing panel does not block rays";
-
-        // Exit: the panel's only button, at the bottom under the text, with
-        // ISDK ray input on the panel's own canvas.
-        Button[] closingButtons = closing.GetComponentsInChildren<Button>(true);
-        if (closingButtons.Length != 1) return $"closing panel has {closingButtons.Length} buttons, expected only Exit";
-        string exitFail = CheckButton(closingButtons[0], "Exit", true);
-        if (exitFail != null) return exitFail;
-        if (closingButtons[0].GetComponentInChildren<TMP_Text>(true).text != SessionTimerUI.EXIT_LABEL) return "Exit button label is wrong";
-        var closingRect = (RectTransform)closing.transform;
-        Rect exitRect = RectIn((RectTransform)closingButtons[0].transform, closingRect);
-        Rect textRect = RectIn((RectTransform)closingText.transform, closingRect);
-        if (exitRect.yMin < -closingRect.rect.height * 0.5f || exitRect.yMax > textRect.yMin) return "Exit is not below the closing text inside the panel";
-        if (closing.GetComponent<GraphicRaycaster>() == null) return "closing panel has no GraphicRaycaster";
-        var closingPointable = closing.GetComponent<Oculus.Interaction.PointableCanvas>();
-        var closingRay = closing.GetComponent<Oculus.Interaction.RayInteractable>();
-        if (closingPointable == null || closingPointable.Canvas != closing.GetComponent<Canvas>()) return "closing panel has no PointableCanvas for itself";
-        if (closingRay == null || closingRay.Surface == null) return "closing panel has no RayInteractable surface";
-        if (!ReferenceEquals(closingRay.PointableElement, closingPointable)) return "closing panel RayInteractable is not linked to its PointableCanvas";
-
         Transform head = BackToHubButton.FindHead();
-        Vector3 flatForward = Vector3.ProjectOnPlane(head.forward, Vector3.up);
-        Vector3 closingOffset = closingRect.position - head.position;
-        float closingYaw = Vector3.Angle(flatForward, Vector3.ProjectOnPlane(closingOffset, Vector3.up));
-        if (closingOffset.magnitude < 0.6f || closingOffset.magnitude > 1.2f) return $"closing panel is {closingOffset.magnitude:F2} m from the head";
-        if (closingYaw > 10f) return $"closing panel is {closingYaw:F0} degrees off the facing direction";
-        if (Vector3.Angle(closingRect.forward, closingOffset) > 5f) return "closing panel does not face the head";
-
-        // The pill: on the panel, above the text, clear of the panel's controls.
+        // The pill: clear of the response panel and text, the panel's controls
+        // and every other active control or text on the prompt canvas (the
+        // title by its glyphs). The recording label is checked on its own,
+        // with its real strings.
         var panel = (RectTransform)responseText.transform.parent;
-        var others = new List<(string what, RectTransform rect)> { ("the response text", (RectTransform)responseText.transform) };
-        if (report != null) others.Add(("Report", (RectTransform)report.transform));
         VoiceRecognitionController voice = Object.FindObjectsOfType<VoiceRecognitionController>(true).FirstOrDefault();
+        var others = new List<(string what, RectTransform rect)>
+        {
+            ("the response panel", panel),
+            ("the response text", (RectTransform)responseText.transform),
+        };
+        if (report != null) others.Add(("Report", (RectTransform)report.transform));
         if (voice != null && voice.RecordButton != null) others.Add(("Record", (RectTransform)voice.RecordButton.transform));
         if (voice != null && voice.SubmitButton != null) others.Add(("Submit", (RectTransform)voice.SubmitButton.transform));
         if (voice != null && voice.NewQuestionButton != null) others.Add(("New Question", (RectTransform)voice.NewQuestionButton.transform));
         if (controller.PromptField != null) others.Add(("the prompt field", (RectTransform)controller.PromptField.transform));
-        string pillFail = CheckPill(countdown, panel, false, others, out string pillNote);
+        if (countdown != null && countdown.InTitleRow) others.Add(("the title", countdown.TitleRowTitle.rectTransform));
+        Transform promptRoot = panel.GetComponentsInParent<Canvas>(true).Last().transform;
+        foreach (Selectable s in promptRoot.GetComponentsInChildren<Selectable>(false))
+            others.Add((s.name, (RectTransform)s.transform));
+        foreach (TMP_Text t in promptRoot.GetComponentsInChildren<TMP_Text>(false))
+            if (voice == null || t != voice.CountdownText)
+                others.Add((t.name, t.rectTransform));
+        string pillFail = CheckPill(countdown, panel, others, out string pillNote);
         if (pillFail != null) return pillFail;
         string labelFail = CheckRecordingCountdown(voice, controller, panel, (RectTransform)countdown.transform,
             report, responseText, out string labelNote);
@@ -259,10 +255,52 @@ public static class ConversationButtonsCheck
             Object.DestroyImmediate(standIn);
         }
 
-        Debug.Log($"[ButtonsCheck]   {sceneName}: countdown pill {pillNote}, Back to Hub {backNote}; " +
-                  $"closing panel {closingOffset.magnitude:F2} m ahead, {closingYaw:F0} deg off, Exit at the bottom with ray input");
-        Debug.Log($"[ButtonsCheck]   {sceneName}: recording countdown {labelNote}");
-        return null;
+        // The closing panel last: building it removes the pill, as at the end.
+        GameObject closing = SessionTimerUI.ShowClosingPanel(responseText);
+        try
+        {
+            if (closing != null && countdown != null) return "the closing panel left the countdown pill up";
+            if (closing == null) return "closing panel was not built";
+            TMP_Text closingText = closing.GetComponentInChildren<TMP_Text>(true);
+            if (closingText == null || closingText.font == null || closingText.text != SessionTimerUI.CLOSING_TEXT)
+                return "closing panel text is missing";
+            if (closing.GetComponent<Image>() == null || !closing.GetComponent<Image>().raycastTarget)
+                return "closing panel does not block rays";
+
+            // Exit: the panel's only button, at the bottom under the text, with
+            // ISDK ray input on the panel's own canvas.
+            Button[] closingButtons = closing.GetComponentsInChildren<Button>(true);
+            if (closingButtons.Length != 1) return $"closing panel has {closingButtons.Length} buttons, expected only Exit";
+            string exitFail = CheckButton(closingButtons[0], "Exit", true);
+            if (exitFail != null) return exitFail;
+            if (closingButtons[0].GetComponentInChildren<TMP_Text>(true).text != SessionTimerUI.EXIT_LABEL) return "Exit button label is wrong";
+            var closingRect = (RectTransform)closing.transform;
+            Rect exitRect = RectIn((RectTransform)closingButtons[0].transform, closingRect);
+            Rect textRect = RectIn((RectTransform)closingText.transform, closingRect);
+            if (exitRect.yMin < -closingRect.rect.height * 0.5f || exitRect.yMax > textRect.yMin) return "Exit is not below the closing text inside the panel";
+            if (closing.GetComponent<GraphicRaycaster>() == null) return "closing panel has no GraphicRaycaster";
+            var closingPointable = closing.GetComponent<Oculus.Interaction.PointableCanvas>();
+            var closingRay = closing.GetComponent<Oculus.Interaction.RayInteractable>();
+            if (closingPointable == null || closingPointable.Canvas != closing.GetComponent<Canvas>()) return "closing panel has no PointableCanvas for itself";
+            if (closingRay == null || closingRay.Surface == null) return "closing panel has no RayInteractable surface";
+            if (!ReferenceEquals(closingRay.PointableElement, closingPointable)) return "closing panel RayInteractable is not linked to its PointableCanvas";
+
+            Vector3 flatForward = Vector3.ProjectOnPlane(head.forward, Vector3.up);
+            Vector3 closingOffset = closingRect.position - head.position;
+            float closingYaw = Vector3.Angle(flatForward, Vector3.ProjectOnPlane(closingOffset, Vector3.up));
+            if (closingOffset.magnitude < 0.6f || closingOffset.magnitude > 1.2f) return $"closing panel is {closingOffset.magnitude:F2} m from the head";
+            if (closingYaw > 10f) return $"closing panel is {closingYaw:F0} degrees off the facing direction";
+            if (Vector3.Angle(closingRect.forward, closingOffset) > 5f) return "closing panel does not face the head";
+
+            Debug.Log($"[ButtonsCheck]   {sceneName}: countdown pill {pillNote}, Back to Hub {backNote}; " +
+                      $"closing panel {closingOffset.magnitude:F2} m ahead, {closingYaw:F0} deg off, Exit at the bottom with ray input, pill removed");
+            Debug.Log($"[ButtonsCheck]   {sceneName}: recording countdown {labelNote}");
+            return null;
+        }
+        finally
+        {
+            if (closing != null) Object.DestroyImmediate(closing);
+        }
     }
 
     // The recording countdown / "Processing..." label (VoiceRecognitionController.
@@ -283,13 +321,6 @@ public static class ConversationButtonsCheck
         if (label.GetComponentsInParent<Canvas>(true).Last().transform != space)
             return "countdown text is not on the response panel's root canvas";
 
-        // The runtime placement reads the pill's area before the pill exists.
-        Rect area = SessionTimerUI.PillAreaAbove(panel, out _);
-        Rect built = RectIn(pill, space);
-        if (Mathf.Abs(area.xMin - built.xMin) > 0.5f || Mathf.Abs(area.yMin - built.yMin) > 0.5f ||
-            Mathf.Abs(area.width - built.width) > 0.5f || Mathf.Abs(area.height - built.height) > 0.5f)
-            return $"PillAreaAbove {area} disagrees with the built pill {built}";
-
         var targets = new List<(string what, RectTransform rect)>
         {
             ("the pill", pill),
@@ -307,7 +338,7 @@ public static class ConversationButtonsCheck
         string savedText = label.text;
         try
         {
-            string fail = VoiceRecognitionController.PlaceCountdown(label, panel);
+            string fail = VoiceRecognitionController.PlaceCountdown(label, pill);
             if (fail != null) return "countdown text not placed: " + fail;
             if (label.enableWordWrapping) return "countdown text still wraps";
             if (label.fontSize < VoiceRecognitionController.COUNTDOWN_MIN_FONT) return $"countdown text is {label.fontSize} pt";
@@ -343,8 +374,8 @@ public static class ConversationButtonsCheck
         }
     }
 
-    // HubScene: the pill in the top-right corner of the card canvas, clear of
-    // everything active in that canvas.
+    // HubScene: the clock starts on the welcome panel's Start; the pill is in
+    // the title row, clear of the title's glyphs, every card and every control.
     private static string CheckHub()
     {
         string scenePath = EditorBuildSettings.scenes.Select(s => s.path)
@@ -363,6 +394,10 @@ public static class ConversationButtonsCheck
 
         string sourceFail = CheckClockStartSource();
         if (sourceFail != null) return sourceFail;
+
+        // The real cards, laid out as at runtime.
+        hub.BuildCards();
+        LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)template.transform.parent);
 
         // The clock starts on the welcome panel's Start and the pill goes up
         // then: show the panel as HubController.Start does, check the clock is
@@ -388,16 +423,20 @@ public static class ConversationButtonsCheck
             if (pill == null) return "no countdown pill in the hub after Start";
 
 
-            var others = new List<(string what, RectTransform rect)>();
-            foreach (Button b in root.GetComponentsInChildren<Button>(false))
-                others.Add((b.name, (RectTransform)b.transform));
+            if (!pill.InTitleRow) return "hub countdown pill is not in the title row";
+            var others = new List<(string what, RectTransform rect)> { ("the title", pill.TitleRowTitle.rectTransform) };
+            foreach (CharacterCard card in root.GetComponentsInChildren<CharacterCard>(false))
+                others.Add((card.name, (RectTransform)card.transform));
+            foreach (Selectable s in root.GetComponentsInChildren<Selectable>(false))
+                others.Add((s.name, (RectTransform)s.transform));
             foreach (TMP_Text t in root.GetComponentsInChildren<TMP_Text>(false))
-                if (!t.transform.IsChildOf(pill != null ? pill.transform : root.transform) || pill == null)
-                    others.Add((t.name, (RectTransform)t.transform));
-            string fail = CheckPill(pill, (RectTransform)root.transform, true, others, out string note);
+                others.Add((t.name, t.rectTransform));
+            int cards = root.GetComponentsInChildren<CharacterCard>(false).Length;
+            if (cards == 0) return "no cards were built";
+            string fail = CheckPill(pill, null, others, out string note);
             if (fail != null) return fail;
             Debug.Log($"[ButtonsCheck]   {scene.name}: clock starts on the welcome panel's Start ({SessionClock.Duration:F0} s), " +
-                      $"not before; SessionClock.Start only in HubController; countdown pill {note}");
+                      $"not before; SessionClock.Start only in HubController; {cards} cards; countdown pill {note}");
             return null;
         }
         finally
@@ -425,9 +464,9 @@ public static class ConversationButtonsCheck
         return null;
     }
 
-    // Shared pill checks. `anchor` is the response panel (tab above its
-    // top-right corner) or the hub canvas (inset in its top-right corner).
-    private static string CheckPill(SessionTimerUI pill, RectTransform anchor, bool hub,
+    // Shared pill checks. Title-row pills (MLK, hub) are checked against
+    // their board and title; tab pills (old layout) against `panel`.
+    private static string CheckPill(SessionTimerUI pill, RectTransform panel,
         List<(string what, RectTransform rect)> others, out string note)
     {
         note = null;
@@ -448,13 +487,17 @@ public static class ConversationButtonsCheck
         var corners = pill.GetComponent<Nobi.UiRoundedCorners.ImageWithRoundedCorners>();
         if (corners == null || !Mathf.Approximately(corners.radius, SessionTimerUI.PILL_SIZE.y * 0.5f)) return "countdown pill is not rounded to a pill";
         if (bg.material == null || bg.material.shader == null || !bg.material.shader.name.Contains("RoundedCorners")) return "countdown pill does not use the rounded-corner material";
+        // What the shader actually draws: the pill's own size and radius (x2 by
+        // the component's convention), not the component's default 40.
+        Vector4 whr = bg.material.GetVector("_WidthHeightRadius");
+        if (Mathf.Abs(whr.x - SessionTimerUI.PILL_SIZE.x) > 0.5f || Mathf.Abs(whr.y - SessionTimerUI.PILL_SIZE.y) > 0.5f ||
+            Mathf.Abs(whr.z - SessionTimerUI.PILL_SIZE.y) > 0.5f)
+            return $"rounded-corner material draws {whr.x:F0}x{whr.y:F0} radius {whr.z * 0.5f:F0}, not the pill's {SessionTimerUI.PILL_SIZE.x:F0}x{SessionTimerUI.PILL_SIZE.y:F0} radius {SessionTimerUI.PILL_SIZE.y * 0.5f:F0}";
         if (bg.raycastTarget || icon.raycastTarget || label.raycastTarget) return "countdown pill catches rays";
 
-        Transform space = anchor.GetComponentsInParent<Canvas>(true).Last().transform;
         var pillRect = (RectTransform)pill.transform;
+        Transform space = pillRect.GetComponentsInParent<Canvas>(true).Last().transform;
         Rect r = RectIn(pillRect, space);
-        Rect a = RectIn(anchor, space);
-        if (pillRect.parent != anchor) return "countdown pill is not a child of its panel/canvas";
         if (Mathf.Abs(r.width - SessionTimerUI.PILL_SIZE.x) > 0.5f || Mathf.Abs(r.height - SessionTimerUI.PILL_SIZE.y) > 0.5f)
             return $"countdown pill is {r.width:F0}x{r.height:F0}";
         label.ForceMeshUpdate();
@@ -463,33 +506,65 @@ public static class ConversationButtonsCheck
             return $"countdown text {label.preferredWidth:F0}x{label.preferredHeight:F0} does not fit the pill";
 
         string place;
-        if (hub)
+        if (pill.InTitleRow)
         {
-            if (r.xMax > a.xMax || r.yMax > a.yMax || r.xMin < a.xMin || r.yMin < a.yMin) return "countdown pill is outside the hub canvas";
-            if (Mathf.Abs(a.xMax - r.xMax - SessionTimerUI.HUB_INSET) > 0.5f || Mathf.Abs(a.yMax - r.yMax - SessionTimerUI.HUB_INSET) > 0.5f)
-                return $"countdown pill is {a.xMax - r.xMax:F0},{a.yMax - r.yMax:F0} from the canvas top-right corner";
-            place = $"{SessionTimerUI.HUB_INSET:F0} in from the canvas top-right corner";
+            if (!pill.PlacedInTitleRow) return "countdown pill was not placed in the title row (title inactive?)";
+            TMP_Text title = pill.TitleRowTitle;
+            if (pillRect.parent != title.transform.parent) return "countdown pill is not beside the title";
+            Rect b = RectIn(pill.TitleRowBoard, space);
+            if (Mathf.Abs(b.xMax - SessionTimerUI.TITLE_ROW_INSET - r.xMax) > 0.5f)
+                return $"countdown pill is {b.xMax - r.xMax:F1} in from the board's right edge, expected {SessionTimerUI.TITLE_ROW_INSET}";
+            title.ForceMeshUpdate(true, true);
+            if (title.enableWordWrapping) return "the title still wraps";
+            if (title.textInfo.lineCount != 1) return $"the title is on {title.textInfo.lineCount} lines";
+            if (title.isTextTruncated) return "the title is truncated beside the countdown pill";
+            if (title.fontSize < pill.TitleFontSizeBefore * SessionTimerUI.TITLE_MIN_SCALE - 0.01f)
+                return $"the title is at {title.fontSize:F1} pt, below {SessionTimerUI.TITLE_MIN_SCALE:P0} of {pill.TitleFontSizeBefore}";
+            Rect tr = SessionTimerUI.TextAreaIn(title, space); // rect less TMP margins
+            if (tr.xMax > r.xMin - SessionTimerUI.TITLE_CLEARANCE + 0.01f)
+                return $"the title's text area ends {r.xMin - tr.xMax:F1} before the pill, needs {SessionTimerUI.TITLE_CLEARANCE}";
+            Rect titleRect = RectIn(title.rectTransform, space);
+            if (titleRect.xMax > r.xMin - SessionTimerUI.TITLE_CLEARANCE + 0.01f)
+                return $"the title's rect ends {r.xMin - titleRect.xMax:F1} before the pill, needs {SessionTimerUI.TITLE_CLEARANCE}";
+            float lineMid = SessionTimerUI.TitleLineCenterY(title, space);
+            Rect glyphs = TextBoundsIn(title, space);
+            if (glyphs.xMin < b.xMin - 0.5f || glyphs.xMax > b.xMax + 0.5f)
+                return $"the title's glyphs ({glyphs.xMin:F0}..{glyphs.xMax:F0}) run outside the board ({b.xMin:F0}..{b.xMax:F0})";
+            float offLine = r.center.y - lineMid, offGlyphs = r.center.y - glyphs.center.y;
+            if (Mathf.Abs(offLine) > 4f) return $"countdown pill is {offLine:F1} off the title's line centre";
+            if (Mathf.Abs(offGlyphs) > 4f) return $"countdown pill is {offGlyphs:F1} off the title's glyph centre";
+            place = $"title row '{title.name}': {b.xMax - r.xMax:F0} in from the board's right edge, {offLine:+0.0;-0.0;0.0} from the line centre " +
+                    $"({offGlyphs:+0.0;-0.0;0.0} from the glyphs), title text area ends {r.xMin - tr.xMax:F0} before it (rect {r.xMin - titleRect.xMax:F0}), title {title.fontSize:F1} pt " +
+                    $"(was {pill.TitleFontSizeBefore:F0}), one line, not truncated";
         }
         else
         {
+            if (panel == null) return "countdown pill is neither in a title row nor on a response panel";
+            Rect a = RectIn(panel, space);
+            if (pillRect.parent != panel) return "countdown pill is not a child of the response panel";
             if (r.yMin < a.yMax - 0.01f) return $"countdown pill dips {a.yMax - r.yMin:F1} px into the response panel";
             if (Mathf.Abs(r.xMax - a.xMax) > 0.5f) return $"countdown pill right edge is {r.xMax - a.xMax:F1} px off the panel's";
-            place = $"{r.yMin - a.yMax:F0} px above the panel's top edge, right edges flush";
+            place = $"tab: {r.yMin - a.yMax:F0} px above the panel's top edge, right edges flush";
         }
 
-        var clear = new List<string>();
+        var clear = new Dictionary<string, float>();
+        var seen = new HashSet<RectTransform>();
+        int checkedItems = 0;
         foreach (var (what, rect) in others)
         {
-            if (!rect.gameObject.activeSelf) continue;
+            if (rect == null || !rect.gameObject.activeInHierarchy || !seen.Add(rect)) continue;
             if (rect == pillRect || rect.IsChildOf(pillRect)) continue;
             // A text's rect can be far wider than its words (the hub title is
             // a 1000-wide centred label): measure the rendered glyphs instead.
             Rect o = rect.GetComponent<TMP_Text>() != null ? TextBoundsIn(rect.GetComponent<TMP_Text>(), space) : RectIn(rect, space);
             if (o.width <= 0f || o.height <= 0f) continue;
-            if (o.Overlaps(r)) return $"countdown pill overlaps {what}";
+            checkedItems++;
+            if (o.Overlaps(r)) return $"countdown pill {r} overlaps {what} {o}" + (rect.GetComponent<TMP_Text>() is TMP_Text tt ? $" (text {tt.fontSize:F1} pt, rect {RectIn(rect, space)}, autosize {tt.enableAutoSizing} {tt.fontSizeMin:F1}-{tt.fontSizeMax:F1}, wrap {tt.enableWordWrapping}, align {tt.alignment}, overflow {tt.overflowMode})" : "");
             float gap = Mathf.Max(o.xMin - r.xMax, r.xMin - o.xMax, o.yMin - r.yMax, r.yMin - o.yMax);
-            clear.Add($"{what} {gap:F0}");
+            clear[what] = gap;
         }
+        // Report the closest few, not every label on the canvas.
+        string closest = string.Join(", ", clear.OrderBy(kv => kv.Value).Take(6).Select(kv => $"{kv.Key} {kv.Value:F0}"));
 
         // Amber at 1:00, then back.
         pill.ApplyRemaining(30f);
@@ -501,7 +576,7 @@ public static class ConversationButtonsCheck
         if (!amber) return "countdown pill does not turn amber with dark text at 00:30";
         if (!normal) return "countdown pill does not return to its normal colours above 1:00";
 
-        note = $"{r.width:F0}x{r.height:F0}, {place}, clear of (px): {string.Join(", ", clear)}, amber at 1:00 ok";
+        note = $"{r.width:F0}x{r.height:F0}, {place}; clear of all {checkedItems} cards/controls/texts, closest (px): {closest}; amber at 1:00 ok";
         return null;
     }
 

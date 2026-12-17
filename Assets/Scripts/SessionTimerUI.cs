@@ -14,13 +14,25 @@ using UnityEngine.UI;
 // A rounded pill in the conversation UI's own style: the response panel's
 // dark #262626 (slightly more translucent here), the rounded-corner material
 // MLK's canvas uses (ImageWithRoundedCorners, com.nobi.roundedcorners), a
-// small white clock icon on the left and "mm:ss" on the right. In a character
-// scene it is a CHILD of the response panel, hung off the panel's top-right
-// corner just above its top edge like a tab, so it moves with the panel, works
-// in both layouts (MLK's side by side and the old one) from the panel's real
-// bounds, and never covers the response text. In the hub it sits in the
-// top-right corner of the card canvas. Last minute: the pill turns amber with
-// dark text (no blinking, no sound). Reads the clock every frame while it is up.
+// small white clock icon on the left and "mm:ss" on the right. Last minute:
+// the pill turns amber with dark text (no blinking, no sound). Reads the clock
+// every frame while it is up.
+//
+// Placement, one rule wherever the UI has a board with a title row (MLK's
+// side-by-side board, the hub): the pill sits at the right end of the title
+// row, TITLE_ROW_INSET in from the board's right edge, vertically centred on
+// the title's text line. The title's rect is shrunk on the right to end
+// TITLE_CLEARANCE before the pill, never wraps, and may auto-size down to
+// TITLE_MIN_SCALE of its size if it no longer fits on one line (an ellipsis
+// is the last resort, so it can never run under the pill). The board is the
+// response panel's parent panel (MLK: Canvas Main Panel) or the hub's card
+// container; the title is the topmost text above it among the title row's
+// siblings. Measuring the title needs it active, so a pill built under an
+// inactive board places itself the moment the board appears (OnEnable /
+// LateUpdate, before that frame renders). The old layout's response panel
+// sits straight on the root canvas with no board panel: there the pill stays
+// a CHILD of the response panel, hung off its top-right corner just above its
+// top edge like a tab.
 //
 // The clock icon is a generated PNG, Assets/UI/Generated/Resources/
 // UIClockIcon.png (white, antialiased), loaded through Resources so a
@@ -48,10 +60,14 @@ public class SessionTimerUI : MonoBehaviour
     public static readonly Color TEXT_AMBER = new Color(0.102f, 0.102f, 0.102f, 1f);                 // #1A1A1A
 
     // Pill geometry, canvas units. 100x30 with the radius at half the height
-    // (a true pill), 4 units above the panel's top edge, right edges flush.
+    // (a true pill). Tab mode: 4 units above the panel's top edge, right edges
+    // flush. Title-row mode: see the class comment.
     public static readonly Vector2 PILL_SIZE = new Vector2(100f, 30f);
     public const float PILL_GAP = 4f;
-    public const float HUB_INSET = 12f;
+    public const float HUB_INSET = 12f; // fallback only: hub canvas corner when no title is found
+    public const float TITLE_ROW_INSET = 20f;
+    public const float TITLE_CLEARANCE = 12f;
+    public const float TITLE_MIN_SCALE = 0.9f;
     public const float PILL_FONT_SIZE = 16f;
     public const float ICON_SIZE = 16f;
     private const float ICON_LEFT = 9f;
@@ -73,6 +89,15 @@ public class SessionTimerUI : MonoBehaviour
     private TMP_Text label;
     private bool emphasised;
     private bool styled;
+
+    // Title-row mode (null otherwise).
+    private RectTransform rowBoard;
+    private TMP_Text rowTitle;
+    public bool InTitleRow => rowTitle != null;
+    public bool PlacedInTitleRow { get; private set; }
+    public RectTransform TitleRowBoard => rowBoard;
+    public TMP_Text TitleRowTitle => rowTitle;
+    public float TitleFontSizeBefore { get; private set; } // for the Editor check's 90% floor
 
     public static SessionTimerUI Current { get; private set; }
 
@@ -101,8 +126,207 @@ public class SessionTimerUI : MonoBehaviour
         return null;
     }
 
-    // Character scenes: the pill as a tab on the panel's top-right corner
-    // (once per scene; a second call returns the first).
+    // Character scenes (once per scene; a second call returns the first): in
+    // the title row when the response panel sits on a board panel with a
+    // title, else as a tab above the panel.
+    public static SessionTimerUI ShowCountdownForPanel(RectTransform panel, TMP_Text fontSource)
+    {
+        if (Current != null) return Current;
+        RectTransform board = BoardFor(panel);
+        TMP_Text title = board != null ? FindTitle(board, panel) : null;
+        return title != null
+            ? ShowCountdownInTitleRow(board, title, fontSource)
+            : ShowCountdownAbovePanel(panel, fontSource);
+    }
+
+    // Hub: in the title row above the card board, else (no title found) in
+    // the canvas' top-right corner.
+    public static SessionTimerUI ShowCountdownInHub(RectTransform cardBoard, TMP_Text fontSource)
+    {
+        if (Current != null) return Current;
+        Canvas root = cardBoard != null ? cardBoard.GetComponentsInParent<Canvas>(true).LastOrDefault() : null;
+        TMP_Text title = root != null ? FindTitle((RectTransform)root.transform, cardBoard) : null;
+        if (title != null) return ShowCountdownInTitleRow(cardBoard, title, fontSource);
+        Debug.LogWarning("[Hub] No title above the card board; session countdown goes in the canvas corner.");
+        return ShowCountdownInCanvas(root, fontSource);
+    }
+
+    // The board a response panel sits on: its parent, when that is a visible
+    // panel and not the root canvas itself (the old layout).
+    public static RectTransform BoardFor(RectTransform panel)
+    {
+        RectTransform board = panel != null ? panel.parent as RectTransform : null;
+        if (board == null || board.GetComponent<Canvas>() != null || board.GetComponent<Graphic>() == null) return null;
+        return board;
+    }
+
+    // The title row: the topmost active, non-empty text among `container`'s
+    // direct children whose rect lies wholly above `below`'s top edge.
+    public static TMP_Text FindTitle(RectTransform container, RectTransform below)
+    {
+        if (container == null || below == null) return null;
+        Transform space = RootSpace(container);
+        float top = RectIn(below, space).yMax;
+        TMP_Text best = null;
+        float bestY = float.MinValue;
+        foreach (Transform child in container)
+        {
+            TMP_Text t = child.GetComponent<TMP_Text>();
+            if (t == null || !child.gameObject.activeSelf || string.IsNullOrWhiteSpace(t.text)) continue;
+            Rect r = RectIn(t.rectTransform, space);
+            if (r.yMin < top - 0.5f) continue;
+            if (r.center.y > bestY) { best = t; bestY = r.center.y; }
+        }
+        return best;
+    }
+
+    // Title-row mode. The pill is a sibling of the title (same container,
+    // never a layout child of the board), sized in root-canvas units.
+    public static SessionTimerUI ShowCountdownInTitleRow(RectTransform board, TMP_Text title, TMP_Text fontSource)
+    {
+        if (Current != null) return Current;
+        if (title == null) return null;
+        if (CannotBuildReason(board, fontSource ?? title) != null) return null;
+
+        RectTransform parent = (RectTransform)title.transform.parent;
+        SessionTimerUI ui = Build(parent, ReportAnswerButton.LabelFont(fontSource ?? title));
+        RectTransform rect = (RectTransform)ui.transform;
+        rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
+        rect.localScale = ScaleFix(parent);
+        ui.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+        ui.rowBoard = board;
+        ui.rowTitle = title;
+        ui.TryPlaceInTitleRow();
+        return ui;
+    }
+
+    private void OnEnable()
+    {
+        if (InTitleRow && !PlacedInTitleRow) TryPlaceInTitleRow();
+    }
+
+    private void LateUpdate()
+    {
+        if (InTitleRow && !PlacedInTitleRow) TryPlaceInTitleRow();
+    }
+
+    // Runs once, as soon as the title is active (TMP measures only then).
+    // Until then the pill sits at the row's right end, centred on the title's
+    // rect, which is where it ends up within a few units anyway.
+    private bool TryPlaceInTitleRow()
+    {
+        if (rowTitle == null || rowBoard == null) return false;
+        Transform space = RootSpace(rowBoard);
+        Rect board = RectIn(rowBoard, space);
+        float pillRight = board.xMax - TITLE_ROW_INSET;
+        float pillLeft = pillRight - PILL_SIZE.x;
+
+        if (!rowTitle.gameObject.activeInHierarchy)
+        {
+            MoveTo(new Vector2(pillLeft + PILL_SIZE.x * 0.5f, RectIn(rowTitle.rectTransform, space).center.y), space);
+            return false;
+        }
+
+        // Negative horizontal TMP margins widen the text area past the rect
+        // (MLK's header carries -221 / -254 from an older free-floating title,
+        // which puts its text area wider than the board itself): clear them so
+        // the text area is inside the rect. Then shrink the rect on the right
+        // until the text area ends TITLE_CLEARANCE before the pill, and make
+        // the text fit that area on one line.
+        RectTransform tr = rowTitle.rectTransform;
+        Vector4 margin = rowTitle.margin;
+        if (margin.x < 0f || margin.z < 0f)
+        {
+            rowTitle.margin = new Vector4(Mathf.Max(0f, margin.x), margin.y, Mathf.Max(0f, margin.z), margin.w);
+            rowTitle.ComputeMarginSize();
+        }
+        Rect area = TextAreaIn(rowTitle, space);
+        float limit = pillLeft - TITLE_CLEARANCE;
+        if (area.xMax > limit)
+        {
+            var titleParent = (RectTransform)tr.parent;
+            float perRootUnit = space.lossyScale.x / titleParent.lossyScale.x;
+            Vector2 offsetMax = tr.offsetMax;
+            offsetMax.x -= (area.xMax - limit) * perRootUnit;
+            tr.offsetMax = offsetMax; // the left edge stays put
+            rowTitle.ComputeMarginSize(); // TMP caches its text-area width until the next canvas update
+        }
+        float size = rowTitle.enableAutoSizing ? rowTitle.fontSizeMax : rowTitle.fontSize;
+        TitleFontSizeBefore = size;
+        rowTitle.enableWordWrapping = false;
+        rowTitle.overflowMode = TextOverflowModes.Ellipsis; // last resort: never under the pill
+        rowTitle.fontSize = size;
+        float areaWidth = tr.rect.width - rowTitle.margin.x - rowTitle.margin.z;
+        if (rowTitle.GetPreferredValues(rowTitle.text).x > areaWidth)
+        {
+            rowTitle.fontSizeMax = size;
+            rowTitle.fontSizeMin = size * TITLE_MIN_SCALE;
+            rowTitle.enableAutoSizing = true;
+        }
+        rowTitle.ForceMeshUpdate(true, true);
+
+        MoveTo(new Vector2(pillLeft + PILL_SIZE.x * 0.5f, TitleLineCenterY(rowTitle, space)), space);
+        PlacedInTitleRow = true;
+        if (rowTitle.isTextTruncated)
+            Debug.LogWarning("[SessionTimerUI] Title does not fit beside the countdown even at " +
+                             $"{TITLE_MIN_SCALE:P0}; shown with an ellipsis.");
+        return true;
+    }
+
+    // A text's text area (its rect less TMP's margins: x left, y top, z right,
+    // w bottom; negative margins widen it) in `space`'s local units.
+    public static Rect TextAreaIn(TMP_Text text, Transform space)
+    {
+        RectTransform rt = text.rectTransform;
+        Rect r = rt.rect;
+        Vector4 m = text.margin;
+        Vector3 a = space.InverseTransformPoint(rt.TransformPoint(new Vector3(r.xMin + m.x, r.yMin + m.w, 0f)));
+        Vector3 b = space.InverseTransformPoint(rt.TransformPoint(new Vector3(r.xMax - m.z, r.yMax - m.y, 0f)));
+        return Rect.MinMaxRect(Mathf.Min(a.x, b.x), Mathf.Min(a.y, b.y), Mathf.Max(a.x, b.x), Mathf.Max(a.y, b.y));
+    }
+
+    // The vertical middle of the title's first line (ascender to descender),
+    // in `space` units. Needs a mesh update first.
+    public static float TitleLineCenterY(TMP_Text title, Transform space)
+    {
+        if (title.textInfo == null || title.textInfo.lineCount == 0)
+            return RectIn(title.rectTransform, space).center.y;
+        TMP_LineInfo line = title.textInfo.lineInfo[0];
+        float mid = (line.ascender + line.descender) * 0.5f;
+        return space.InverseTransformPoint(title.rectTransform.TransformPoint(new Vector3(0f, mid, 0f))).y;
+    }
+
+    private void MoveTo(Vector2 centreInSpace, Transform space)
+    {
+        var rect = (RectTransform)transform;
+        Vector3 local = rect.parent.InverseTransformPoint(space.TransformPoint(new Vector3(centreInSpace.x, centreInSpace.y, 0f)));
+        rect.localPosition = new Vector3(local.x, local.y, 0f);
+    }
+
+    private static Transform RootSpace(Transform t)
+    {
+        Canvas root = t.GetComponentsInParent<Canvas>(true).LastOrDefault();
+        return root != null ? root.transform : t;
+    }
+
+    // Undoes whatever scale sits between `parent` and its root canvas, so a
+    // child renders at PILL_SIZE in root-canvas units.
+    private static Vector3 ScaleFix(RectTransform parent)
+    {
+        Vector3 ps = parent.lossyScale, cs = RootSpace(parent).lossyScale;
+        return new Vector3(ps.x != 0f ? cs.x / ps.x : 1f, ps.y != 0f ? cs.y / ps.y : 1f, 1f);
+    }
+
+    // A rect's corners in `space`'s local units.
+    public static Rect RectIn(RectTransform rt, Transform space)
+    {
+        var c = new Vector3[4];
+        rt.GetWorldCorners(c);
+        Vector3 a = space.InverseTransformPoint(c[0]), b = space.InverseTransformPoint(c[2]);
+        return Rect.MinMaxRect(Mathf.Min(a.x, b.x), Mathf.Min(a.y, b.y), Mathf.Max(a.x, b.x), Mathf.Max(a.y, b.y));
+    }
+
+    // Old layout: the pill as a tab on the panel's top-right corner.
     public static SessionTimerUI ShowCountdownAbovePanel(RectTransform panel, TMP_Text fontSource)
     {
         if (Current != null) return Current;
@@ -117,30 +341,13 @@ public class SessionTimerUI : MonoBehaviour
         // layouts), which a child inherits. Undo whatever scale sits between
         // the panel and its root canvas so the pill renders at PILL_SIZE in
         // canvas units, a true pill, with its gap measured in those units too.
-        Canvas root = panel.GetComponentsInParent<Canvas>(true).Last();
-        Vector3 ps = panel.lossyScale, cs = root.transform.lossyScale;
-        Vector3 fix = new Vector3(
-            ps.x != 0f ? cs.x / ps.x : 1f,
-            ps.y != 0f ? cs.y / ps.y : 1f, 1f);
+        Vector3 fix = ScaleFix(panel);
         rect.localScale = fix;
         rect.anchoredPosition = new Vector2(0f, PILL_GAP * fix.y);
         return ui;
     }
 
-    // Where ShowCountdownAbovePanel puts (or will put) the pill, in the local
-    // units of the panel's root canvas — the space the pill is PILL_SIZE in.
-    // Readable before the pill exists, so other labels can keep out of its way.
-    public static Rect PillAreaAbove(RectTransform panel, out Transform rootSpace)
-    {
-        rootSpace = panel.GetComponentsInParent<Canvas>(true).Last().transform;
-        var corners = new Vector3[4];
-        panel.GetWorldCorners(corners);
-        Vector3 a = rootSpace.InverseTransformPoint(corners[0]), b = rootSpace.InverseTransformPoint(corners[2]);
-        float right = Mathf.Max(a.x, b.x), top = Mathf.Max(a.y, b.y);
-        return new Rect(right - PILL_SIZE.x, top + PILL_GAP, PILL_SIZE.x, PILL_SIZE.y);
-    }
-
-    // Hub: the pill in the top-right corner of the card canvas.
+    // Hub fallback: the pill in the top-right corner of the card canvas.
     public static SessionTimerUI ShowCountdownInCanvas(Canvas canvas, TMP_Text fontSource)
     {
         if (Current != null) return Current;
@@ -171,6 +378,12 @@ public class SessionTimerUI : MonoBehaviour
         bg.raycastTarget = false;
         ImageWithRoundedCorners corners = go.AddComponent<ImageWithRoundedCorners>();
         corners.radius = PILL_SIZE.y * 0.5f;
+        // The component pushes size and radius to its material only in
+        // OnEnable, which on an ACTIVE canvas has already run inside
+        // AddComponent with its default radius 40 (a lens-shaped blob on a
+        // 30-high pill). Push the real radius now; harmless when inactive.
+        corners.Validate();
+        corners.Refresh();
 
         GameObject iconGo = new GameObject("Icon", typeof(RectTransform));
         RectTransform iconRect = (RectTransform)iconGo.transform;
@@ -256,7 +469,8 @@ public class SessionTimerUI : MonoBehaviour
         if (CannotBuildClosingReason(fontSource) != null) return null;
         if (Current != null)
         {
-            Destroy(Current.gameObject);
+            if (Application.isPlaying) Destroy(Current.gameObject);
+            else DestroyImmediate(Current.gameObject); // Editor check builds it in edit mode
             Current = null;
         }
 

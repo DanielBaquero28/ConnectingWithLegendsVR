@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Linq;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -270,10 +271,9 @@ public class VoiceRecognitionController : MonoBehaviour
     private void EnsureCountdownPlaced()
     {
         if (countdownPlaced || CountdownText == null || !CountdownText.gameObject.activeInHierarchy) return;
-        countdownPlaced = true;
-        RectTransform panel = aiController != null && aiController.ResponseText != null
-            ? aiController.ResponseText.transform.parent as RectTransform : null;
-        string fail = PlaceCountdown(CountdownText, panel);
+        SessionTimerUI pill = SessionTimerUI.Current;
+        countdownPlaced = pill != null; // no clock yet: try again next show
+        string fail = PlaceCountdown(CountdownText, pill != null ? (RectTransform)pill.transform : null);
         if (fail != null) Debug.LogWarning("[Voice] Countdown text not placed beside the session pill: " + fail);
     }
 
@@ -286,35 +286,36 @@ public class VoiceRecognitionController : MonoBehaviour
     }
 
     // Session timer: the recording countdown and "Processing..." share
-    // CountdownText, which must never run under the countdown pill hung off
-    // the response panel's top-right corner. Positions come from the live
-    // bounds (SessionTimerUI.PillAreaAbove works before the pill exists): if
-    // the label's rect reaches into the pill's area (plus COUNTDOWN_PILL_GAP),
+    // CountdownText, which must never run under the countdown pill (title row
+    // or tab above the response panel). Positions come from the live bounds of
+    // the built pill: if the label's rect reaches into the pill's area (plus COUNTDOWN_PILL_GAP),
     // its right edge is cut back to COUNTDOWN_PILL_GAP left of the pill and it
     // is centred on the pill's row, so "12s" reads on the same line as the
     // clock; otherwise it stays where the scene put it (MLK's sits under
     // Record, far from the pill). Word wrap goes off, and the font steps down,
     // never below COUNTDOWN_MIN_FONT, only if the longest label would not fit
-    // on one line. Returns null when done, else why not (label left as is).
-    public static string PlaceCountdown(TMP_Text countdown, RectTransform panel)
+    // on one line. No pill (no clock running): nothing to avoid, only the
+    // wrap/font rule. Returns null when done, else why not (label left as is).
+    public static string PlaceCountdown(TMP_Text countdown, RectTransform pillRect)
     {
         if (countdown == null) return "no countdown text";
-        if (panel == null) return "no response panel";
         RectTransform rt = countdown.rectTransform;
         RectTransform parent = rt.parent as RectTransform;
         if (parent == null) return "countdown text has no RectTransform parent";
 
-        Rect pill = SessionTimerUI.PillAreaAbove(panel, out Transform space);
+        Transform space = countdown.GetComponentsInParent<Canvas>(true).Last().transform;
+        Rect pill = pillRect != null ? RectIn(pillRect, space) : Rect.zero;
         Rect current = RectIn(rt, space);
         Rect keepOut = Rect.MinMaxRect(pill.xMin - COUNTDOWN_PILL_GAP, pill.yMin - COUNTDOWN_PILL_GAP,
                                        pill.xMax + COUNTDOWN_PILL_GAP, pill.yMax + COUNTDOWN_PILL_GAP);
-        if (current.Overlaps(keepOut))
+        if (pillRect != null && current.Overlaps(keepOut))
         {
             float right = pill.xMin - COUNTDOWN_PILL_GAP;
             if (right - current.xMin < LongestLabelWidth(countdown, COUNTDOWN_MIN_FONT))
                 return $"only {right - current.xMin:F0} units left of the pill";
             float half = current.height * 0.5f, mid = pill.center.y;
             SetRectIn(rt, Rect.MinMaxRect(current.xMin, mid - half, right, mid + half), space);
+            countdown.ComputeMarginSize(); // TMP caches its text-area width until the next canvas update
         }
 
         countdown.enableWordWrapping = false;

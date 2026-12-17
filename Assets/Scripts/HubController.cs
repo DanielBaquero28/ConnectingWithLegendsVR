@@ -66,6 +66,15 @@ public class HubController : MonoBehaviour
             Debug.LogWarning("[Hub] portraitAtlas not assigned — cards fall back to " +
                              "definition portraits / the template's default sprite.");
 
+        BuildCards();
+        ShowWelcomeAndArmClock();
+    }
+
+    // One card per registry entry, cloned from the template. Public for the
+    // Editor check and previews (the session pill must clear the real cards);
+    // Start() is the only runtime caller.
+    public void BuildCards()
+    {
         // The template stays disabled; clones go under the same parent so the
         // canvas' GridLayoutGroup lays them out in registry order.
         cardTemplate.gameObject.SetActive(false);
@@ -87,8 +96,6 @@ public class HubController : MonoBehaviour
                 () => OnCharacterSelected(captured));
             card.gameObject.SetActive(true);
         }
-
-        ShowWelcomeAndArmClock();
     }
 
     // Spec 12 Part Q: the welcome panel, once per app launch, over the cards.
@@ -128,12 +135,14 @@ public class HubController : MonoBehaviour
         ShowCountdown();
     }
 
+    // In the title row, at the right end of "Choose Your Guide Through
+    // History" above the card board (see SessionTimerUI).
     private void ShowCountdown()
     {
-        Canvas hubCanvas = cardTemplate.GetComponentInParent<Canvas>(true);
-        if (SessionTimerUI.ShowCountdownInCanvas(hubCanvas, null) == null)
+        var board = cardTemplate.transform.parent as RectTransform;
+        if (SessionTimerUI.ShowCountdownInHub(board, null) == null)
             Debug.LogError("[Hub] Session countdown could not be built: " +
-                           (SessionTimerUI.CannotBuildReason(hubCanvas != null ? (RectTransform)hubCanvas.transform : null, null) ?? "unknown"));
+                           (SessionTimerUI.CannotBuildReason(board, null) ?? "unknown"));
     }
 
     private void Update()
