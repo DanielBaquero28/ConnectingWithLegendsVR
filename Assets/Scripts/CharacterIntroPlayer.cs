@@ -75,6 +75,10 @@ public class CharacterIntroPlayer : MonoBehaviour
     // prompt UI is up, and re-introducing himself mid-conversation would be absurd.
     private bool hasPlayed;
 
+    // Session timer: true from the board click until the intro routine hands
+    // input back. Read when the clock runs out (the log's state code).
+    public bool IsPlaying { get; private set; }
+
     // Hooked to the board button's On Click () in the Inspector — the same event
     // that reveals the character and the prompt canvas.
     public void PlayIntro()
@@ -92,6 +96,7 @@ public class CharacterIntroPlayer : MonoBehaviour
     // destroyed, which takes the buttons with it anyway.
     private IEnumerator PlayIntroRoutine()
     {
+        IsPlaying = true;
         SetInputEnabled(false);
 
         // Resolved BEFORE the wait so a wiring mistake shows up in the log at
@@ -132,7 +137,11 @@ public class CharacterIntroPlayer : MonoBehaviour
                 yield return null;
         }
 
+        // Session timer: once the session has ended, VoiceRecognitionController
+        // refuses this re-enable (its exiting flag), so an intro cut short by
+        // the timer cannot unlock the buttons again.
         SetInputEnabled(true);
+        IsPlaying = false;
     }
 
     // Reuses the existing lock so the intro obeys the same rule as recording and

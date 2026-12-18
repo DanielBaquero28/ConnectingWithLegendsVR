@@ -7,15 +7,22 @@ using Microsoft.MixedReality.Toolkit.Experimental.UI;
 public class ShowKeyboard : MonoBehaviour
 {
     private TMP_InputField inputField;
+    private PromptCaret caret;
     private float Distance = 0.5f;
     private float VerticalOffset = -0.14f;
 
     public Transform PositionSource;
-    
+
+    // True while the MRTK keyboard is presented for this field.
+    public bool IsKeyboardOpen =>
+        NonNativeKeyboard.Instance != null && NonNativeKeyboard.Instance.gameObject.activeInHierarchy &&
+        NonNativeKeyboard.Instance.InputField == inputField;
+
     // Start is called before the first frame update
     void Start()
     {
         inputField = GetComponent<TMP_InputField>();
+        caret = GetComponent<PromptCaret>();
         inputField.onSelect.AddListener(x => OpenKeyboard());
     }
 
@@ -23,6 +30,8 @@ public class ShowKeyboard : MonoBehaviour
 
     public void OpenKeyboard()
     {
+        if (IsKeyboardOpen) return; // a tap that also raised onSelect
+
         NonNativeKeyboard.Instance.InputField = inputField;
         NonNativeKeyboard.Instance.PresentKeyboard(inputField.text);
 
@@ -34,22 +43,19 @@ public class ShowKeyboard : MonoBehaviour
 
         NonNativeKeyboard.Instance.RepositionKeyboard(targetPosition);
 
-        SetCaretColorAlpha(1);
+        // 2026-10-28: this used to set the caret colour's alpha to 0 when the
+        // keyboard closed (and back to 1 only here). The caret now keeps the
+        // colour, width and blink set on the field in the scene.
+        // PresentKeyboard(text) calls the keyboard's Clear(), which leaves the
+        // caret at 0; PromptCaret moves it to the end once the field is active.
+        if (caret != null) caret.MoveToEndWhenFocused("keyboardOpen");
 
         NonNativeKeyboard.Instance.OnClosed += Instance_OnClosed;
     }
 
     private void Instance_OnClosed(object sender, System.EventArgs e)
     {
-        SetCaretColorAlpha(0);
         NonNativeKeyboard.Instance.OnClosed -= Instance_OnClosed;
-    }
-
-    public void SetCaretColorAlpha(float value)
-    {
-        inputField.customCaretColor = true;       
-        Color caretColor = inputField.caretColor;
-        caretColor.a = value;
-        inputField.caretColor = caretColor;
+        if (caret != null) caret.Log("keyboardClose");
     }
 }

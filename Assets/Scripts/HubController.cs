@@ -20,6 +20,27 @@ public class HubController : MonoBehaviour
              "the whole setup — no SpriteAtlasManager late binding.")]
     [SerializeField] private SpriteAtlas portraitAtlas;
 
+    // ----- Session timer -----
+    // The headset session starts here, when the student presses Start on the
+    // welcome panel: SessionClock starts and the countdown pill goes up in the
+    // hub. The clock then runs through every character until the app restarts.
+    [Header("Session timer")]
+    [Tooltip("Length of the whole headset session in seconds, from the welcome panel's " +
+             "Start. Default 900 (15 minutes).")]
+    [SerializeField] private float sessionSeconds = 900f;
+
+    [Tooltip("EDITOR AND DEVELOPMENT BUILDS ONLY: use Debug Session Seconds instead. " +
+             "Ignored by release builds, so a short timer can never ship.")]
+    [SerializeField] private bool useDebugDuration = false;
+
+    [Tooltip("The short duration used when Use Debug Duration is on (Editor / Development Build).")]
+    [SerializeField] private float debugSessionSeconds = 60f;
+
+    // Read by the Editor check (ConversationButtonsCheck): debug override off
+    // in the saved scene.
+    public float SessionSeconds => sessionSeconds;
+    public bool UseDebugDuration => useDebugDuration;
+
     // One-shot latch: a scene load is irreversible, so ignore further card
     // clicks (double-trigger from ray + click) once one is underway.
     private bool loadingScene = false;
@@ -45,6 +66,15 @@ public class HubController : MonoBehaviour
             Debug.LogWarning("[Hub] portraitAtlas not assigned — cards fall back to " +
                              "definition portraits / the template's default sprite.");
 
+        BuildCards();
+        ShowWelcomeAndArmClock();
+    }
+
+    // One card per registry entry, cloned from the template. Public for the
+    // Editor check and previews (the session pill must clear the real cards);
+    // Start() is the only runtime caller.
+    public void BuildCards()
+    {
         // The template stays disabled; clones go under the same parent so the
         // canvas' GridLayoutGroup lays them out in registry order.
         cardTemplate.gameObject.SetActive(false);
@@ -66,9 +96,82 @@ public class HubController : MonoBehaviour
                 () => OnCharacterSelected(captured));
             card.gameObject.SetActive(true);
         }
+    }
 
-        // Spec 12 Part Q: once per app launch, over the cards just built.
-        HubWelcomePanel.ShowOncePerLaunch(cardTemplate.GetComponentInParent<Canvas>(true));
+    // Spec 12 Part Q: the welcome panel, once per app launch, over the cards.
+    // Session timer: its Start starts the clock. Back in the hub later the
+    // clock is still counting (pill shown) or already over (closed again, no
+    // character to say goodbye here; a closed session blocks the cards for
+    // good). If the panel cannot be built at all, the clock starts now so the
+    // session is still limited. Public for the Editor check, which presses
+    // Start in edit mode; Start() is the only runtime caller.
+    public void ShowWelcomeAndArmClock()
+    {
+        if (SessionClock.Closed) { CloseSession(); return; }
+        if (SessionClock.Started) { ShowCountdown(); return; }
+
+        bool shown = HubWelcomePanel.ShowOncePerLaunch(cardTemplate.GetComponentInParent<Canvas>(true),
+            () => StartSessionClock(SessionClock.TRIGGER_WELCOME_START));
+        if (!shown)
+        {
+            Debug.LogWarning("[Hub] Welcome panel not shown; starting the session clock now.");
+            StartSessionClock(SessionClock.TRIGGER_NO_WELCOME);
+        }
+    }
+
+    private void StartSessionClock(int trigger)
+    {
+        float seconds = sessionSeconds;
+        bool debug = false;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        // Release builds compile this out: they always use sessionSeconds.
+        if (useDebugDuration)
+        {
+            seconds = debugSessionSeconds;
+            debug = true;
+        }
+#endif
+        SessionClock.Start(seconds, debug, trigger);
+        ShowCountdown();
+    }
+
+    // In the title row, at the right end of "Choose Your Guide Through
+    // History" above the card board (see SessionTimerUI).
+    private void ShowCountdown()
+    {
+        var board = cardTemplate.transform.parent as RectTransform;
+        if (SessionTimerUI.ShowCountdownInHub(board, null) == null)
+            Debug.LogError("[Hub] Session countdown could not be built: " +
+                           (SessionTimerUI.CannotBuildReason(board, null) ?? "unknown"));
+    }
+
+    private void Update()
+    {
+        if (sessionClosed || !SessionClock.Expired) return;
+        Debug.Log($"{SessionClock.LOG} expired elapsed={SessionClock.Elapsed:F1} state=6");
+        CloseSession();
+    }
+
+    // Session timer: no goodbye in the hub (no character present); the
+    // closing panel goes up and the cards stop taking input.
+    private bool sessionClosed = false;
+
+    private void CloseSession()
+    {
+        sessionClosed = true;
+        loadingScene = true; // the one-shot latch doubles as "no more selections"
+        Canvas hubCanvas = cardTemplate != null ? cardTemplate.GetComponentInParent<Canvas>(true) : null;
+        if (hubCanvas != null)
+        {
+            Canvas root = hubCanvas.rootCanvas != null ? hubCanvas.rootCanvas : hubCanvas;
+            CanvasGroup group = root.GetComponent<CanvasGroup>();
+            if (group == null) group = root.gameObject.AddComponent<CanvasGroup>();
+            group.interactable = false;
+            group.blocksRaycasts = false;
+        }
+        if (SessionTimerUI.ShowClosingPanel(null) == null)
+            Debug.LogError("[Hub] Closing panel could not be built: " + (SessionTimerUI.CannotBuildClosingReason(null) ?? "unknown"));
+        SessionClock.MarkClosed();
     }
 
     // Priority: definition's portrait field (manual override) > atlas sprite
@@ -105,6 +208,7 @@ public class HubController : MonoBehaviour
     private void OnCharacterSelected(CharacterDefinition character)
     {
         if (loadingScene) return;
+        if (SessionClock.Closed || SessionClock.Expired) return; // session timer: over until the app restarts
         if (character == null || !character.available) return;
 
         if (string.IsNullOrEmpty(character.sceneName))
