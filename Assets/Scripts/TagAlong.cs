@@ -23,6 +23,17 @@ public class TagAlong : MonoBehaviour
     private float targetYaw;
     private float yawVelocity;
 
+    // Session timer: the countdown and the closing panel reuse this component
+    // at other offsets (the defaults above are Back to Hub's). A followAngle of
+    // 0 makes it follow head yaw continuously (still smoothed).
+    public void Configure(float distance, float yawOffset, float pitch, float followAngle)
+    {
+        this.distance = distance;
+        this.yawOffset = yawOffset;
+        this.pitch = pitch;
+        this.followAngle = followAngle;
+    }
+
     // Places it immediately at the head's current facing (no swing).
     public void Snap()
     {

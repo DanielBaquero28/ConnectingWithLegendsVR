@@ -78,10 +78,33 @@ public class AIResponseControllerV2 : MonoBehaviour
     private bool exiting = false;
     private Coroutine converseRoutine;
 
-    // Raised once when the student presses Back to Hub, before the request
-    // lock is released. VoiceRecognitionController stops recording and its
-    // own coroutines on it.
+    // Raised once when the student presses Back to Hub (or the session timer
+    // runs out), before the request lock is released. VoiceRecognitionController
+    // stops recording and its own coroutines on it.
     public event System.Action ExitRequested;
+
+    // ----- Session timer -----
+    // The clock itself is SessionClock (headset-wide, survives scene loads);
+    // the hub starts it when the welcome panel's Start is pressed, and holds
+    // its Inspector duration. This component shows the countdown pill while
+    // the clock runs and the end sequence when it expires: input stops at
+    // once, any recording / request / answer is cut (a crisis message is let
+    // finish), the character's fixed goodbye plays through the reply
+    // AudioSource (so SALSA lip-syncs it), then the closing panel goes up.
+    // No server call anywhere on that path: it works offline.
+    // How long the end sequence waits for a playing crisis message, and how
+    // much past the goodbye clip's length it waits for the clip to finish,
+    // before moving on regardless (a stuck AudioSource must not stop the close).
+    private const float CRISIS_WAIT_CAP = 30f;
+    private const float GOODBYE_GRACE = 2f;
+
+    private CharacterIntroPlayer introPlayer;
+    private bool sessionEnded = false;
+
+    // True while the thing last put on the AudioSource was the crisis message
+    // (typed path: crisisVoiceClip; voice path: a safetyRedirect reply). The
+    // end sequence lets that finish before the goodbye; everything else is cut.
+    private bool lastPlaybackWasCrisis = false;
 
     private void RaiseProcessing(bool value)
     {
@@ -125,6 +148,139 @@ public class AIResponseControllerV2 : MonoBehaviour
             Debug.LogError("[AI] Back to Hub button could not be built: " + (cannotBuildBack ?? "unknown"));
 
         Debug.Log($"--- CONNECTION STARTED: proxy session {sessionId} ---");
+
+        // Session timer: started in the hub (welcome panel's Start), so here it
+        // is already running and the pill goes up at once. A scene launched
+        // directly in the Editor has no hub and therefore no timer.
+        introPlayer = FindObjectOfType<CharacterIntroPlayer>(); // for the expiry log's state code
+        if (SessionClock.Started)
+        {
+            Debug.Log($"{SessionClock.LOG} scene remaining={SessionClock.Remaining:F0}");
+            ShowCountdown();
+        }
+        else
+        {
+            Debug.LogWarning("[AI] Session clock not running (scene opened without the hub's welcome Start): no session timer this run.");
+        }
+    }
+
+    // The pill goes in the board's title row (MLK), or hangs off the response
+    // panel (ResponseText's parent) where there is no board panel (old
+    // layout). See SessionTimerUI.
+    private void ShowCountdown()
+    {
+        RectTransform panel = ResponseText != null ? ResponseText.transform.parent as RectTransform : null;
+        if (SessionTimerUI.ShowCountdownForPanel(panel, ResponseText) == null)
+            Debug.LogError("[AI] Session countdown could not be built: " +
+                           (SessionTimerUI.CannotBuildReason(panel, ResponseText) ?? "unknown"));
+    }
+
+    private void Update()
+    {
+        if (sessionEnded || !SessionClock.Expired) return;
+        // Back to Hub already underway: the hub closes the session on arrival.
+        if (exiting) return;
+        sessionEnded = true;
+        StartCoroutine(EndSessionRoutine());
+    }
+
+    // The hard stop. Order: input off and everything in flight cancelled in
+    // the same frame (StopConversation), a playing crisis message is allowed
+    // to finish, the goodbye plays, the closing panel goes up. Entering the
+    // scene with the clock already expired runs the same sequence at once.
+    private IEnumerator EndSessionRoutine()
+    {
+        AudioSource source = ResolveAudioSource();
+        bool speaking = source != null && source.isPlaying;
+        bool crisisPlaying = speaking && lastPlaybackWasCrisis;
+        int state = crisisPlaying ? 4
+            : introPlayer != null && introPlayer.IsPlaying ? 5
+            : VoiceIsRecording ? 1
+            : isProcessing ? 2
+            : speaking ? 3 : 0;
+        Debug.Log($"{SessionClock.LOG} expired elapsed={SessionClock.Elapsed:F1} state={state}");
+
+        StopConversation();
+        BlockConversationInput();
+
+        if (crisisPlaying)
+        {
+            float cap = Time.realtimeSinceStartup + CRISIS_WAIT_CAP;
+            while (source != null && source.isPlaying && Time.realtimeSinceStartup < cap)
+                yield return null;
+        }
+        if (source != null) source.Stop(); // mid-answer, intro or fallback line: cut here
+
+        AudioClip goodbye = GoodbyeClip;
+        if (goodbye != null && source != null)
+        {
+            Debug.Log($"{SessionClock.LOG} goodbye start length={goodbye.length:F1}");
+            float started = Time.realtimeSinceStartup;
+            PlayFallbackLine(goodbye);
+            yield return null; // one frame for isPlaying to latch
+            float cap = started + goodbye.length + GOODBYE_GRACE;
+            while (source != null && source.isPlaying && source.clip == goodbye && Time.realtimeSinceStartup < cap)
+                yield return null;
+            Debug.Log($"{SessionClock.LOG} goodbye end played={Time.realtimeSinceStartup - started:F1}");
+        }
+        else
+        {
+            Debug.Log($"{SessionClock.LOG} goodbye skipped clip={(goodbye != null ? 1 : 0)} source={(source != null ? 1 : 0)}");
+        }
+
+        if (SessionTimerUI.ShowClosingPanel(ResponseText) == null)
+            Debug.LogError("[AI] Closing panel could not be built: " +
+                           (SessionTimerUI.CannotBuildClosingReason(ResponseText) ?? "unknown"));
+        SessionClock.MarkClosed();
+    }
+
+    // Everything the student could still press: the prompt canvas (Record,
+    // Submit, New Question, the field and its keyboard), the board button's
+    // canvas and Back to Hub. A CanvasGroup makes a whole canvas
+    // non-interactable and transparent to rays in one step; the response text
+    // stays visible underneath (a crisis message stays on screen).
+    private void BlockConversationInput()
+    {
+        if (PromptField != null) MakeNonInteractable(PromptField.GetComponentInParent<Canvas>(true));
+        if (ResponseText != null) MakeNonInteractable(ResponseText.GetComponentInParent<Canvas>(true));
+        if (introPlayer != null)
+        {
+            foreach (UnityEngine.UI.Button button in FindObjectsOfType<UnityEngine.UI.Button>(true))
+            {
+                for (int i = 0; i < button.onClick.GetPersistentEventCount(); i++)
+                    if (button.onClick.GetPersistentMethodName(i) == nameof(CharacterIntroPlayer.PlayIntro))
+                        MakeNonInteractable(button.GetComponentInParent<Canvas>(true));
+            }
+        }
+        if (backButton != null)
+        {
+            Canvas backCanvas = backButton.GetComponentInParent<Canvas>(true);
+            if (backCanvas != null) backCanvas.gameObject.SetActive(false);
+        }
+    }
+
+    private static void MakeNonInteractable(Canvas canvas)
+    {
+        if (canvas == null) return;
+        Canvas root = canvas.rootCanvas != null ? canvas.rootCanvas : canvas;
+        CanvasGroup group = root.GetComponent<CanvasGroup>();
+        if (group == null) group = root.gameObject.AddComponent<CanvasGroup>();
+        group.interactable = false;
+        group.blocksRaycasts = false;
+    }
+
+    private bool VoiceIsRecording
+    {
+        get
+        {
+            VoiceRecognitionController voice = FindObjectOfType<VoiceRecognitionController>();
+            return voice != null && voice.IsRecording;
+        }
+    }
+
+    private static AudioClip GoodbyeClip
+    {
+        get { return CharacterSession.Current != null ? CharacterSession.Current.goodbyeClip : null; }
     }
 
     // Spec 12 Part Q: leave for the hub at once, even mid-request. Order:
@@ -138,9 +294,22 @@ public class AIResponseControllerV2 : MonoBehaviour
     private void OnBackToHub()
     {
         if (exiting) return;
+        Debug.Log("[AI] Back to Hub pressed" + (isProcessing ? " mid-request; cancelling it." : "."));
+
+        StopConversation();
+        AudioSource source = ResolveAudioSource();
+        if (source != null) source.Stop();
+
+        SceneTransition.Load(HUB_SCENE);
+    }
+
+    // The safe mid-request stop shared by Back to Hub and the session timer:
+    // everything above except the audio stop (the timer lets a crisis message
+    // finish first) and the scene load. One-way, like `exiting`.
+    private void StopConversation()
+    {
         exiting = true;
         ReportAnswerButton.SetInteractable(backButton, false);
-        Debug.Log("[AI] Back to Hub pressed" + (isProcessing ? " mid-request; cancelling it." : "."));
 
         ExitRequested?.Invoke();
 
@@ -152,16 +321,12 @@ public class AIResponseControllerV2 : MonoBehaviour
         if (proxyClient != null) proxyClient.AbortConverse();
 
         DisarmReportButton();
-        AudioSource source = ResolveAudioSource();
-        if (source != null) source.Stop();
 
         if (isProcessing)
         {
             isProcessing = false;
             RaiseProcessing(false);
         }
-
-        SceneTransition.Load(HUB_SCENE);
     }
 
     // Spec 12 Part M: one press -> one metadata-only POST /report, outside the
@@ -345,6 +510,7 @@ public class AIResponseControllerV2 : MonoBehaviour
         ResponseText.text = response.replyText;
         AudioSource source = ResolveAudioSource();
         bool playing = AudioPlaybackUtility.PlayBase64Wav(source, response.audioBase64);
+        lastPlaybackWasCrisis = playing && response.safetyRedirect;
         PromptField.text = "";
 
         // Spec 12 Part M: the report button arms after this reply has played.
@@ -365,6 +531,7 @@ public class AIResponseControllerV2 : MonoBehaviour
         if (source == null) return;
         source.clip = crisisVoiceClip;
         source.Play();
+        lastPlaybackWasCrisis = true;
     }
 
     // Spec 12 Part Q: pre-rendered recordings of NETWORK_ERROR and
@@ -390,6 +557,7 @@ public class AIResponseControllerV2 : MonoBehaviour
         source.Stop();
         source.clip = clip;
         source.Play();
+        lastPlaybackWasCrisis = false;
     }
 
     private AudioSource ResolveAudioSource()

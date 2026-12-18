@@ -41,4 +41,12 @@ public class CharacterDefinition : ScriptableObject
     [Tooltip("\"I didn't quite catch that — please try again.\" Played when the " +
              "server heard nothing in the recording.")]
     public AudioClip didntCatchClip;
+
+    // Session timer: the character's fixed goodbye, played when the 15
+    // minutes run out (never generated live, so it works offline). Currently
+    // the shared placeholder chime in Voice Clips/Placeholder until the real
+    // recordings arrive.
+    [Tooltip("Goodbye line played when the session timer runs out, before the " +
+             "closing panel. Pre-rendered; empty = the session closes silently.")]
+    public AudioClip goodbyeClip;
 }
